@@ -91,7 +91,12 @@
               </div>
               <button class="btn btn-ghost btn-icon" id="closeLogin" type="button" aria-label="Close login">×</button>
             </div>
-            <p id="loginSubtitle" style="margin:0 0 16px;color:var(--muted);font-size:13px;">Sign in locally on this computer or connect via Supabase Cloud.</p>
+            <p id="loginSubtitle" style="margin:0 0 12px;color:var(--muted);font-size:13px;">Sign in locally on this computer or connect via Supabase Cloud.</p>
+            <div class="auth-mode-switch" id="authModeSwitch" role="group" aria-label="Account mode" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+              <button class="btn btn-sm" id="authModeCloud" type="button">Cloud (Supabase)</button>
+              <button class="btn btn-sm" id="authModeLocal" type="button">Local Mode</button>
+            </div>
+            <p id="authModeHint" style="margin:0 0 12px;color:var(--muted);font-size:12px;"></p>
             <button class="btn" id="googleSignIn" type="button" style="width:100%;">
               <strong>G</strong> Continue with Google
             </button>

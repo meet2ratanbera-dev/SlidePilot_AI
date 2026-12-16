@@ -1,5 +1,6 @@
 import { escapeHtml } from '../utils/helpers.js';
 import { renderLucideIcon } from '../utils/icons.js';
+import logoUrl from '../../slidepilotai-logo.svg';
 
 export const NAV_ITEMS = [
   { id: 'dashboardPage', label: 'Dashboard', icon: 'dashboard' },
@@ -16,7 +17,7 @@ export const NAV_ITEMS = [
 export function renderSidebar(container, { user, storageMode, onNavigate, onBackHome, onSignOut }) {
   container.innerHTML = `
     <button class="brand sidebar-brand" id="sidebarBrandBtn" type="button">
-      <img src="slidepilotai-logo.svg" alt="SlidePilot AI" class="brand-logo" />
+      <img src="${logoUrl}" alt="SlidePilot AI" class="brand-logo" />
       <span>SlidePilot AI<small>v3.0 Copilot</small></span>
     </button>
     <nav class="side-nav" aria-label="Main navigation">

@@ -442,7 +442,7 @@ function updateWelcomeAuthUI() {
 function showDashboard() {
   if (!state.user) {
     openLoginModal({
-      setup: !authService.hasAnyLocalAccount(),
+      setup: state.storageMode === 'cloud' ? false : !authService.hasAnyLocalAccount(),
       statusMessage: 'Please log in or sign up to access SlidePilot AI.',
     });
     return;
@@ -462,7 +462,7 @@ function showWelcome() {
 function openPage(pageId) {
   if (!state.user) {
     showWelcome();
-    openLoginModal({ setup: !authService.hasAnyLocalAccount() });
+    openLoginModal({ setup: state.storageMode === 'cloud' ? false : !authService.hasAnyLocalAccount() });
     return;
   }
   state.currentPage = pageId;
@@ -1351,6 +1351,18 @@ async function renderActivePage() {
       },
       onStorageModeChange: async mode => {
         try {
+          if (mode === 'cloud' && state.user?.mode !== 'cloud') {
+            if (!storageService.isCloudAvailable()) {
+              throw new Error('Cloud mode requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your environment.');
+            }
+            state.storageMode = setStorageMode('cloud');
+            showWelcome();
+            openLoginModal({
+              setup: false,
+              statusMessage: 'Sign in with your Supabase Cloud account to enable Cloud sync.',
+            });
+            return;
+          }
           state.storageMode = setStorageMode(mode);
           document.querySelector('#topModeText').textContent = state.storageMode === 'cloud' ? 'Cloud Mode' : 'Local Mode';
           updateSidebarUser(sidebarEl, state.user, state.storageMode);
@@ -1418,6 +1430,34 @@ async function renderActivePage() {
 
 // --- Auth Modal Wiring ---
 const loginPanel = document.querySelector('#loginPanel');
+const authModeCloudBtn = document.querySelector('#authModeCloud');
+const authModeLocalBtn = document.querySelector('#authModeLocal');
+const authModeHintEl = document.querySelector('#authModeHint');
+
+function syncAuthModeControls() {
+  const cloudAvailable = authService.isCloudAuthAvailable();
+  if (!cloudAvailable && state.storageMode === 'cloud') {
+    state.storageMode = setStorageMode('local');
+  }
+  const isCloud = cloudAvailable && state.storageMode === 'cloud';
+  if (authModeCloudBtn) {
+    authModeCloudBtn.disabled = !cloudAvailable;
+    authModeCloudBtn.classList.toggle('btn-primary', isCloud);
+  }
+  if (authModeLocalBtn) {
+    authModeLocalBtn.classList.toggle('btn-primary', !isCloud);
+  }
+  if (authModeHintEl) {
+    if (!cloudAvailable) {
+      authModeHintEl.textContent = 'Supabase env vars (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) are not set — using Local Mode.';
+    } else if (isCloud) {
+      authModeHintEl.textContent = 'Cloud Mode: accounts, decks & notes sync via Supabase.';
+    } else {
+      authModeHintEl.textContent = 'Local Mode: account & decks stay offline in this browser.';
+    }
+  }
+}
+
 function setAuthMode(setup) {
   state.accountSetupMode = setup;
   document.querySelector('#loginTitle').textContent = setup ? 'Create account' : 'Log in';
@@ -1428,6 +1468,7 @@ function setAuthMode(setup) {
   document.querySelector('#loginStatus').textContent = '';
 }
 function openLoginModal({ setup = false, statusMessage = '' } = {}) {
+  syncAuthModeControls();
   setAuthMode(setup);
   const lastEmail = authService.getLastSignedInEmail();
   if (lastEmail && !setup) document.querySelector('#loginEmail').value = lastEmail;
@@ -1435,6 +1476,16 @@ function openLoginModal({ setup = false, statusMessage = '' } = {}) {
   loginPanel.classList.remove('hidden');
   (setup ? document.querySelector('#loginName') : document.querySelector('#loginEmail')).focus();
 }
+
+authModeCloudBtn?.addEventListener('click', () => {
+  if (!authService.isCloudAuthAvailable()) return;
+  state.storageMode = setStorageMode('cloud');
+  syncAuthModeControls();
+});
+authModeLocalBtn?.addEventListener('click', () => {
+  state.storageMode = setStorageMode('local');
+  syncAuthModeControls();
+});
 
 document.querySelector('#showLogin').addEventListener('click', () => openLoginModal({ setup: false }));
 document.querySelector('#showSignUp')?.addEventListener('click', () => openLoginModal({ setup: true }));
@@ -1445,6 +1496,10 @@ document.querySelector('#loginModeToggle').addEventListener('click', () => setAu
 document.querySelector('#googleSignIn').addEventListener('click', async () => {
   const statusEl = document.querySelector('#loginStatus');
   try {
+    if (authService.isCloudAuthAvailable()) {
+      state.storageMode = setStorageMode('cloud');
+      syncAuthModeControls();
+    }
     await authService.signInWithGoogle();
   } catch (err) {
     statusEl.textContent = err.message;
@@ -1460,6 +1515,7 @@ document.querySelector('#loginForm').addEventListener('submit', async e => {
   statusEl.textContent = 'Signing in…';
   try {
     if (authService.isCloudAuthAvailable() && state.storageMode === 'cloud') {
+      state.storageMode = setStorageMode('cloud');
       if (state.accountSetupMode) {
         const res = await authService.signUpCloud({ name, email, password });
         if (res?.needsEmailConfirmation) {
@@ -1473,6 +1529,7 @@ document.querySelector('#loginForm').addEventListener('submit', async e => {
         await authService.signInCloud({ email, password });
       }
     } else {
+      state.storageMode = setStorageMode('local');
       if (state.accountSetupMode) await authService.signUpLocal({ name, email, password });
       else await authService.signInLocal({ email, password });
     }
@@ -1491,7 +1548,10 @@ document.querySelector('#loginForm').addEventListener('submit', async e => {
 // --- Global Controls & Shortcuts ---
 document.querySelector('#enterDashboard').addEventListener('click', () => {
   if (state.user) showDashboard();
-  else openLoginModal({ setup: !authService.hasAnyLocalAccount(), statusMessage: 'Log in or sign up to access your workspace.' });
+  else openLoginModal({
+    setup: state.storageMode === 'cloud' ? false : !authService.hasAnyLocalAccount(),
+    statusMessage: 'Log in or sign up to access your workspace.',
+  });
 });
 document.querySelector('#welcomeQuickUpload').addEventListener('click', () => {
   if (state.user) handleSignOut();
@@ -1571,6 +1631,8 @@ async function loadAuthenticatedWorkspace() {
   if (!state.user) return;
   if (state.user.mode === 'cloud' && storageService.isCloudAvailable()) {
     state.storageMode = setStorageMode('cloud');
+  } else if (state.user.mode === 'local') {
+    state.storageMode = setStorageMode('local');
   }
 
   document.querySelector('#topModeText').textContent = state.storageMode === 'cloud' ? 'Cloud Mode' : 'Local Mode';

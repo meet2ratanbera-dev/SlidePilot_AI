@@ -5,8 +5,9 @@ import { getSupabaseBucket, getSupabaseClient, isSupabaseConfigured } from './su
 export function getStorageMode() {
   if (typeof localStorage === 'undefined') return 'local';
   const saved = localStorage.getItem(STORAGE_KEYS.STORAGE_MODE);
-  if (saved === 'cloud' && isSupabaseConfigured()) return 'cloud';
-  return 'local';
+  if (saved === 'local') return 'local';
+  if (saved === 'cloud') return isSupabaseConfigured() ? 'cloud' : 'local';
+  return isSupabaseConfigured() ? 'cloud' : 'local';
 }
 
 export function setStorageMode(mode) {
