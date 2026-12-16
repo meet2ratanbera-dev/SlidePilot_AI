@@ -4,13 +4,16 @@ import { renderBarChartSvg, renderVoiceDonutSvg } from './analytics-charts.js';
 
 export function renderAnalyticsView(container, {
   sessions = [],
+  rehearsals = [],
   totalDecks = 0,
   selectedSessionId = null,
   aiRecommendations = {},
   onSelectSession,
   onGenerateAiReport,
+  onExportCsv,
+  onExportJson,
 }) {
-  const summary = aggregateAnalytics(sessions, totalDecks);
+  const summary = aggregateAnalytics(sessions, totalDecks, rehearsals);
   const activeReport = sessions.find(s => s.id === selectedSessionId) || sessions[0] || null;
   const sessionBars = sessions.slice(0, 6).map(s => ({
     label: s.presentationName,
@@ -27,9 +30,13 @@ export function renderAnalyticsView(container, {
     <div class="page-header">
       <div>
         <h2>Presentation Analytics</h2>
-        <p>Measured from real presentation sessions, slide durations, and voice command logs stored in Supabase.</p>
+        <p>Genuine metrics from recorded live presentations, rehearsals, slide durations, and voice command logs.</p>
       </div>
-      <span class="badge">${summary.totalSessions} recorded ${summary.totalSessions === 1 ? 'session' : 'sessions'}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span class="badge">${summary.totalSessions} live · ${summary.rehearsalSessions} rehearsal</span>
+        <button class="btn btn-sm" id="exportAnalyticsCsvBtn" type="button" ${!sessions.length && !rehearsals.length ? 'disabled' : ''}>Export CSV</button>
+        <button class="btn btn-sm" id="exportAnalyticsJsonBtn" type="button" ${!sessions.length && !rehearsals.length ? 'disabled' : ''}>Export JSON</button>
+      </div>
     </div>
 
     <div class="stats-grid">
@@ -41,7 +48,7 @@ export function renderAnalyticsView(container, {
       <div class="stat-card">
         <small>Slides Presented</small>
         <strong>${summary.totalSlidesPresented}</strong>
-        <span>Across ${summary.totalSessions} sessions</span>
+        <span>Across ${summary.totalSessions} live sessions</span>
       </div>
       <div class="stat-card">
         <small>Total Duration</small>
@@ -49,9 +56,9 @@ export function renderAnalyticsView(container, {
         <span>Avg ${formatDurationHuman(summary.averageSlideDuration)} / slide</span>
       </div>
       <div class="stat-card">
-        <small>Voice Commands</small>
-        <strong>${summary.voiceTotal}</strong>
-        <span>${summary.voiceSuccess} succeeded · ${summary.voiceFailed} failed</span>
+        <small>Rehearsals &amp; Voice</small>
+        <strong>${summary.rehearsalSessions} / ${summary.voiceTotal}</strong>
+        <span>Avg rehearsal ${formatDurationHuman(summary.averageRehearsalDuration)} · ${summary.voiceSuccess} voice OK</span>
       </div>
     </div>
 
@@ -113,10 +120,10 @@ export function renderAnalyticsView(container, {
     </div>
   `;
 
-  container.querySelector('#analyticsSessionSelect')?.addEventListener('change', e => {
-    onSelectSession?.(e.target.value);
-  });
+  container.querySelector('#analyticsSessionSelect')?.addEventListener('change', e => onSelectSession?.(e.target.value));
   container.querySelector('#genReportAiBtn')?.addEventListener('click', () => {
     if (activeReport) onGenerateAiReport?.(activeReport);
   });
+  container.querySelector('#exportAnalyticsCsvBtn')?.addEventListener('click', () => onExportCsv?.());
+  container.querySelector('#exportAnalyticsJsonBtn')?.addEventListener('click', () => onExportJson?.());
 }

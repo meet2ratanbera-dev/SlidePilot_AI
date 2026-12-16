@@ -3,25 +3,25 @@ import { escapeHtml } from '../utils/helpers.js';
 
 const HELP_CATEGORIES = [
   {
-    title: 'Getting Started & Files',
+    title: 'Getting Started & Local/Cloud Storage',
     items: [
-      { q: 'How do I upload a presentation?', a: 'Go to Dashboard or My Presentations, drop a .pptx or .pdf file (up to 150 MB), choose a category, and click Present ▶.' },
+      { q: 'Does SlidePilot AI work without cloud credentials?', a: 'Yes. Local Mode stores accounts (PBKDF2), presentations, speaker notes, AI chat history, analytics, and rehearsals locally in IndexedDB and works completely offline.' },
+      { q: 'How does optional Cloud Mode work?', a: 'When VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are configured, you can enable Cloud Mode in Settings to sync decks, notes, preferences, analytics, and rehearsals to Supabase with Row Level Security (RLS).' },
       { q: 'Are my files modified when I draw annotations?', a: 'No. Digital pen strokes, laser pointer, and spotlight overlays render non-destructively on top of the slide.' },
-      { q: 'Where are presentations stored?', a: 'Decks, speaker notes, AI chat history, and analytics are stored securely in your Supabase project (PostgreSQL + Storage) with Row Level Security (RLS).' },
     ],
   },
   {
-    title: 'Presenter View & Projector',
+    title: 'Presenter View, Rehearsal & Remote',
     items: [
-      { q: 'How do I present on a second screen or projector?', a: 'Click Present ▶ to open the projector window. SlidePilot automatically attempts to place it on your secondary display; press F in that window for fullscreen.' },
-      { q: 'Do audiences see my speaker notes or AI chat?', a: 'Never. Speaker notes, AI chat, timers, and the next-slide preview remain private inside your Presenter Console.' },
+      { q: 'How do I use Presentation Rehearsal Mode?', a: 'Open Presentation Rehearsal from the sidebar, pick a deck, and speak or type your explanation. SlidePilot tracks speaking time per slide and compares your transcript against key concepts from your slides.' },
+      { q: 'Do audiences see my speaker notes or AI chat?', a: 'Never. Speaker notes, AI chat, bookmarks, timers, and the next-slide preview remain private inside your Presenter Console.' },
       { q: 'How do I pair a smartphone remote?', a: 'While presenting, click 📱 Remote in the Presenter Console to generate a 6-digit pairing code and open /remote.html on your phone.' },
     ],
   },
   {
-    title: 'AI Copilot & Voice Control',
+    title: 'Free AI Copilot & Voice Control',
     items: [
-      { q: 'How do I enable Gemini AI features?', a: 'Copy .env.example to .env, add GEMINI_API_KEY on the backend, and run npm run dev. Secret keys are never exposed in frontend JavaScript.' },
+      { q: 'Which AI providers are supported for free?', a: 'SlidePilot prioritizes Ollama (100% free local inference), followed by Google Gemini free tier, Groq free developer tier, OpenRouter (:free models only), and a local extractive fallback when offline.' },
       { q: 'Which languages does voice control support?', a: 'English (India), English (US), Hindi (hi-IN), and Bengali (bn-IN), with optional SpeechSynthesis spoken confirmations.' },
       { q: 'Why does Wake Word use a prefix gate in browser mode?', a: 'Standard browser SpeechRecognition is not a low-power always-on wake engine. SlidePilot supports a modular wake-word hook plus manual listening fallback.' },
     ],
@@ -42,7 +42,7 @@ export function renderHelpCenterView(container, { searchQuery = '' } = {}) {
     <div class="page-header">
       <div>
         <h2>Help Center &amp; Keyboard Shortcuts</h2>
-        <p>Guides, privacy architecture, and keyboard shortcuts for fast presenting.</p>
+        <p>Guides, free-first AI setup, local/cloud privacy, and keyboard shortcuts.</p>
       </div>
       <input class="input" id="helpSearchInput" type="search" value="${escapeHtml(searchQuery)}" placeholder="Search help topics…" style="max-width:280px;" aria-label="Search help topics" />
     </div>

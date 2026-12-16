@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from '../utils/constants.js';
+import { preferencesService } from '../services/preferences-service.js';
 import { interpretPresentationCommand } from './command-nlp.js';
 import { aiService } from '../services/ai-service.js';
 import {
@@ -22,10 +22,10 @@ export function createVoiceController({
   let pendingInterim = null;
   let lastAction = null;
   let lastLabel = '';
-  let language = localStorage.getItem(STORAGE_KEYS.VOICE_LANG) || 'en-IN';
-  let ttsEnabled = localStorage.getItem(STORAGE_KEYS.VOICE_TTS) !== 'false';
+  let language = preferencesService.getPreference('voice_language') || 'en-IN';
+  let ttsEnabled = preferencesService.getPreference('voice_tts') !== false;
   const wakeArch = createWakeWordArchitecture();
-  wakeArch.setWakeGateEnabled(localStorage.getItem(STORAGE_KEYS.WAKE_WORD_ENABLED) === 'true');
+  wakeArch.setWakeGateEnabled(Boolean(preferencesService.getPreference('wake_word')));
   const history = [];
 
   function setStatus(message, isListening = enabled) {
@@ -134,7 +134,13 @@ export function createVoiceController({
       if (lastAction) {
         onExecuteAction?.(lastAction);
         recordCommand({ transcript, label: `Repeat: ${lastLabel}`, actionType: lastAction.type, success: true, source });
-        if (ttsEnabled) speakText(`Repeating ${lastLabel}`, { lang: language });
+        if (ttsEnabled) {
+          speakText(`Repeating ${lastLabel}`, {
+            lang: language,
+            rate: preferencesService.getPreference('voice_rate'),
+            volume: preferencesService.getPreference('voice_volume'),
+          });
+        }
         setStatus(`Heard “${transcript}” · repeating ${lastLabel}.`, true);
       } else {
         setStatus(`Heard “${transcript}” · no earlier command to repeat.`, true);
@@ -154,7 +160,11 @@ export function createVoiceController({
     });
 
     if (ttsEnabled && interpreted.spoken) {
-      speakText(interpreted.spoken, { lang: language });
+      speakText(interpreted.spoken, {
+        lang: language,
+        rate: preferencesService.getPreference('voice_rate'),
+        volume: preferencesService.getPreference('voice_volume'),
+      });
     }
     setStatus(`Heard “${transcript}” · ${interpreted.label}.`, true);
   }
@@ -285,8 +295,7 @@ export function createVoiceController({
     toggle: () => (enabled ? stop() : start()),
     isEnabled: () => enabled,
     setLanguage(nextLang) {
-      language = nextLang || 'en-IN';
-      localStorage.setItem(STORAGE_KEYS.VOICE_LANG, language);
+      language = preferencesService.setPreference('voice_language', nextLang || 'en-IN');
       if (enabled) {
         stop();
         start();
@@ -295,13 +304,12 @@ export function createVoiceController({
       }
     },
     setTtsEnabled(flag) {
-      ttsEnabled = Boolean(flag);
-      localStorage.setItem(STORAGE_KEYS.VOICE_TTS, String(ttsEnabled));
+      ttsEnabled = preferencesService.setPreference('voice_tts', Boolean(flag));
       setStatus(enabled ? `Listening (${language})` : 'Voice feedback preference saved.', enabled);
     },
     setWakeGateEnabled(flag) {
-      wakeArch.setWakeGateEnabled(flag);
-      localStorage.setItem(STORAGE_KEYS.WAKE_WORD_ENABLED, String(Boolean(flag)));
+      const next = preferencesService.setPreference('wake_word', Boolean(flag));
+      wakeArch.setWakeGateEnabled(next);
       setStatus(enabled ? `Listening (${language})` : 'Wake-word setting updated.', enabled);
     },
     getState: () => ({

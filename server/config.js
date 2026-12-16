@@ -21,14 +21,58 @@ export function loadEnvFile(rootDir = resolve(import.meta.dirname, '..')) {
   }
 }
 
+export function parseCsvList(value, fallback = []) {
+  const items = String(value || '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+  return items.length ? items : fallback;
+}
+
 export function getServerConfig() {
   loadEnvFile();
+
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const supabaseAnonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    ''
+  ).trim();
+  const supabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
   return {
     port: Number(process.env.API_PORT || 8787),
-    aiProvider: (process.env.AI_PROVIDER || 'gemini').toLowerCase(),
+    host: process.env.API_HOST || '127.0.0.1',
+    aiProvider: (process.env.AI_PROVIDER || 'ollama').toLowerCase(),
+    aiPriority: parseCsvList(
+      process.env.AI_PROVIDER_PRIORITY,
+      ['ollama', 'gemini', 'groq', 'openrouter']
+    ).map(p => p.toLowerCase()),
+    supabase: {
+      url: supabaseUrl,
+      anonKey: supabaseAnonKey,
+      configured: supabaseConfigured,
+    },
+    security: {
+      requireAuth: process.env.REQUIRE_API_AUTH === 'true' ? true : supabaseConfigured,
+      allowLocalLoopbackWithoutSupabase: process.env.ALLOW_LOCAL_MODE_API !== 'false',
+      allowedOrigins: parseCsvList(process.env.ALLOWED_ORIGINS, [
+        'http://127.0.0.1:5173',
+        'http://localhost:5173',
+        'http://127.0.0.1:4173',
+        'http://localhost:4173',
+      ]),
+      rateLimit: {
+        windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
+        aiMax: Number(process.env.RATE_LIMIT_AI_MAX || 40),
+        remoteCreateMax: Number(process.env.RATE_LIMIT_REMOTE_CREATE_MAX || 12),
+        remotePairMax: Number(process.env.RATE_LIMIT_REMOTE_PAIR_MAX || 15),
+      },
+    },
     gemini: {
       apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
-      model: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     },
     groq: {
       apiKey: process.env.GROQ_API_KEY || '',

@@ -1,34 +1,27 @@
-import { PRESENTATION_CATEGORIES, STORAGE_KEYS } from './utils/constants.js';
+import { PRESENTATION_CATEGORIES } from './utils/constants.js';
 import { escapeHtml, renderSafeMarkdown } from './utils/helpers.js';
 import { databaseService } from './services/database-service.js';
-import { storageService } from './services/storage-service.js';
+import { storageService, getStorageMode, setStorageMode } from './services/storage-service.js';
 import { authService } from './services/auth-service.js';
+import { preferencesService } from './services/preferences-service.js';
+import { getSupabaseClient } from './services/supabase-client.js';
 import { extractPresentationDeck } from './services/presentation-service.js';
 import { aiService } from './services/ai-service.js';
 import { speakText, stopSpeaking } from './services/speech-service.js';
 import { fileManager } from './modules/file-manager.js';
 import { createPresentationManager } from './modules/presentation-manager.js';
-import { createLaserController } from './modules/laser-pointer.js';
-import { createAnnotationController } from './modules/annotations.js';
-import { createSpotlightController } from './modules/spotlight.js';
 import { createVoiceController } from './modules/voice-controller.js';
 import { createAiAssistant } from './modules/ai-assistant.js';
-import { aggregateAnalytics, createAnalyticsTracker } from './modules/analytics.js';
+import { aggregateAnalytics, createAnalyticsTracker, formatAnalyticsCsv } from './modules/analytics.js';
 import { showToast } from './components/toast.js';
 import { showConfirmModal, showPromptModal } from './components/modal.js';
 import { renderSidebar, setActiveNav, updateSidebarUser } from './components/sidebar.js';
 import { renderDashboardView } from './components/dashboard.js';
-import { renderLibraryView } from './components/library.js';
-import { createPresenterConsoleView } from './components/presenter-console.js';
-import { renderAiChatView } from './components/ai-chat.js';
-import { renderAnalyticsView } from './components/analytics-view.js';
-import { renderVoiceView } from './components/voice-settings.js';
-import { renderSettingsView } from './components/settings-view.js';
-import { renderHelpCenterView } from './components/help-center.js';
 
 const state = {
   user: null,
-  theme: localStorage.getItem(STORAGE_KEYS.THEME) || 'dark',
+  preferences: preferencesService.getAllPreferences(),
+  storageMode: getStorageMode(),
   currentPage: 'dashboardPage',
   presentations: [],
   loadingLibrary: true,
@@ -39,13 +32,19 @@ const state = {
   aiSlideNumber: 1,
   aiMessages: [],
   aiSending: false,
-  aiStatus: { configured: false, activeProvider: 'gemini', activeModel: 'gemini-4-hydrogen' },
+  aiError: '',
+  aiStatus: { configured: false, activeProvider: 'ollama', activeModel: 'llama3.2', priority: [] },
   sessions: [],
+  rehearsals: [],
+  storageUsage: { deckCount: 0, totalBytes: 0 },
   selectedReportId: null,
   aiRecommendations: {},
   accountSetupMode: false,
   remoteHostSession: null,
   remoteEventSource: null,
+  rehearsalSnapshot: null,
+  rehearsalMicListening: false,
+  rehearsalLastReport: null,
 };
 
 const welcomeScreen = document.querySelector('#welcomeScreen');
@@ -57,88 +56,135 @@ const hiddenFileInput = document.querySelector('#quickHiddenFileInput');
 const aiAssistant = createAiAssistant();
 const analyticsTracker = createAnalyticsTracker();
 
-const laserCtrl = createLaserController(laserState => {
-  presentationMgr.sendLaser(laserState);
-  presenterConsole.updateTools({ laser: laserState });
-});
+// Lazy-loaded presenter & rehearsal controllers (keeps initial dashboard bundle lean)
+let presenterConsole = null;
+let laserCtrl = null;
+let annotationCtrl = null;
+let spotlightCtrl = null;
+let rehearsalMgr = null;
+let rehearsalTimer = null;
+let rehearsalRecognition = null;
 
-const annotationCtrl = createAnnotationController(annState => {
-  presentationMgr.sendAnnotation(annState);
-  presenterConsole.updateTools({ annotation: annState });
-});
+async function ensureToolsLoaded() {
+  if (laserCtrl && annotationCtrl && spotlightCtrl) return;
+  const [{ createLaserController }, { createAnnotationController }, { createSpotlightController }] = await Promise.all([
+    import('./modules/laser-pointer.js'),
+    import('./modules/annotations.js'),
+    import('./modules/spotlight.js'),
+  ]);
 
-const spotlightCtrl = createSpotlightController(spotState => {
-  presentationMgr.sendSpotlight(spotState);
-  presenterConsole.updateTools({ spotlight: spotState });
-});
+  if (!laserCtrl) {
+    laserCtrl = createLaserController(laserState => {
+      presentationMgr.sendLaser(laserState);
+      presenterConsole?.updateTools({ laser: laserState });
+    });
+    laserCtrl.setSize(state.preferences.pointer_size || 'md');
+  }
+  if (!annotationCtrl) {
+    annotationCtrl = createAnnotationController(annState => {
+      presentationMgr.sendAnnotation(annState);
+      presenterConsole?.updateTools({ annotation: annState });
+    });
+  }
+  if (!spotlightCtrl) {
+    spotlightCtrl = createSpotlightController(spotState => {
+      presentationMgr.sendSpotlight(spotState);
+      presenterConsole?.updateTools({ spotlight: spotState });
+    });
+    spotlightCtrl.setRadius(state.preferences.spotlight_radius || 0.16);
+  }
+}
 
-const presenterConsole = createPresenterConsoleView(consoleMount, {
-  onEnd: () => presentationMgr.endPresentation(true),
-  onOpenRemote: () => openRemotePairingModal(),
-  onToggleTimer: () => presentationMgr.toggleTimerPause(),
-  onTargetMinutes: mins => presentationMgr.setTargetMinutes(mins),
-  onPrev: () => presentationMgr.previousSlide(),
-  onNext: () => presentationMgr.nextSlide(),
-  onGoToSlide: slideNum => presentationMgr.goToSlide(slideNum),
-  onZoom: factor => presentationMgr.zoomBy(factor),
-  onZoomReset: () => presentationMgr.resetZoom(),
-  onPan: (x, y) => presentationMgr.panBy(x, y),
-  onToggleLaser: () => {
-    if (annotationCtrl.getState(1).active) annotationCtrl.toggle(false, presentationMgr.getState().current);
-    laserCtrl.toggle();
-  },
-  onLaserSize: size => laserCtrl.setSize(size),
-  onLaserMove: (x, y) => laserCtrl.move(x, y),
-  onLaserHide: () => laserCtrl.hide(),
-  onTogglePen: () => {
-    if (laserCtrl.getState().active) laserCtrl.toggle(false);
-    annotationCtrl.toggle(undefined, presentationMgr.getState().current);
-  },
-  onPenTool: tool => annotationCtrl.setTool(tool, presentationMgr.getState().current),
-  onPenColor: color => annotationCtrl.setColor(color, presentationMgr.getState().current),
-  onPenDown: (slide, x, y) => annotationCtrl.beginStroke(slide, x, y),
-  onPenMove: (slide, x, y) => annotationCtrl.extendStroke(slide, x, y),
-  onPenUp: slide => annotationCtrl.endStroke(slide),
-  onPenUndo: slide => annotationCtrl.undo(slide),
-  onPenClear: slide => annotationCtrl.clearSlide(slide),
-  onToggleSpotlight: () => spotlightCtrl.toggle(),
-  onSpotlightMove: (x, y) => spotlightCtrl.move(x, y),
-  onSpotlightRadius: r => spotlightCtrl.setRadius(r),
-  onTogglePause: () => presentationMgr.setPaused(!presentationMgr.getState().paused),
-  onSaveNotes: async (slideNum, text) => {
-    if (!state.activeDeckMeta || !state.user) return;
-    state.customNotesMap[slideNum] = text;
-    await databaseService.saveSpeakerNotes(state.activeDeckMeta.id, state.customNotesMap, state.user.id);
-    showToast(`Saved speaker notes for slide ${slideNum}.`, { type: 'success' });
-  },
-  onGenerateNotes: async slideNum => {
-    await generateNotesForSlide(slideNum);
-  },
-  onReadNotes: text => {
-    if (!text?.trim()) {
-      showToast('No speaker notes to read on this slide.', { type: 'warning' });
-      return;
-    }
-    speakText(text, { lang: voiceCtrl.getState().language });
-  },
-  onQuickAi: async mode => {
-    await runInlinePresenterAi(mode);
-  },
-  onToggleVoice: () => voiceCtrl.toggle(),
-  onVoiceLangChange: lang => voiceCtrl.setLanguage(lang),
-  onVoiceTtsChange: flag => voiceCtrl.setTtsEnabled(flag),
-});
+async function ensurePresenterConsoleLoaded() {
+  if (presenterConsole) return presenterConsole;
+  await ensureToolsLoaded();
+  const { createPresenterConsoleView } = await import('./components/presenter-console.js');
+  presenterConsole = createPresenterConsoleView(consoleMount, {
+    onEnd: () => presentationMgr.endPresentation(true),
+    onOpenRemote: () => openRemotePairingModal(),
+    onToggleTimer: () => presentationMgr.toggleTimerPause(),
+    onTargetMinutes: mins => presentationMgr.setTargetMinutes(mins),
+    onPrev: () => presentationMgr.previousSlide(),
+    onNext: () => presentationMgr.nextSlide(),
+    onGoToSlide: slideNum => presentationMgr.goToSlide(slideNum),
+    onZoom: factor => presentationMgr.zoomBy(factor),
+    onZoomReset: () => presentationMgr.resetZoom(),
+    onPan: (x, y) => presentationMgr.panBy(x, y),
+    onToggleLaser: () => {
+      if (annotationCtrl.getState(1).active) annotationCtrl.toggle(false, presentationMgr.getState().current);
+      laserCtrl.toggle();
+    },
+    onLaserSize: size => laserCtrl.setSize(size),
+    onLaserMove: (x, y) => laserCtrl.move(x, y),
+    onLaserHide: () => laserCtrl.hide(),
+    onTogglePen: () => {
+      if (laserCtrl.getState().active) laserCtrl.toggle(false);
+      annotationCtrl.toggle(undefined, presentationMgr.getState().current);
+    },
+    onPenTool: tool => annotationCtrl.setTool(tool, presentationMgr.getState().current),
+    onPenColor: color => annotationCtrl.setColor(color, presentationMgr.getState().current),
+    onPenDown: (slide, x, y) => annotationCtrl.beginStroke(slide, x, y),
+    onPenMove: (slide, x, y) => annotationCtrl.extendStroke(slide, x, y),
+    onPenUp: slide => annotationCtrl.endStroke(slide),
+    onPenUndo: slide => annotationCtrl.undo(slide),
+    onPenClear: slide => annotationCtrl.clearSlide(slide),
+    onToggleSpotlight: () => spotlightCtrl.toggle(),
+    onSpotlightMove: (x, y) => spotlightCtrl.move(x, y),
+    onSpotlightRadius: r => spotlightCtrl.setRadius(r),
+    onTogglePause: () => presentationMgr.setPaused(!presentationMgr.getState().paused),
+    onToggleBookmark: async slideNum => {
+      if (!state.activeDeckMeta || !state.user) return [];
+      const bookmarks = await fileManager.toggleBookmark(state.user.id, state.activeDeckMeta.id, slideNum);
+      state.activeDeckMeta = { ...state.activeDeckMeta, bookmarks };
+      showToast(bookmarks.includes(slideNum) ? `Bookmarked slide ${slideNum}.` : `Removed bookmark on slide ${slideNum}.`);
+      return bookmarks;
+    },
+    onSaveNotes: async (slideNum, text) => {
+      if (!state.activeDeckMeta || !state.user) return;
+      state.customNotesMap[slideNum] = text;
+      await databaseService.saveSpeakerNotes(state.activeDeckMeta.id, state.customNotesMap, state.user.id);
+      storageService.syncSpeakerNotesToCloud(state.activeDeckMeta.id, state.customNotesMap).catch(() => {});
+      showToast(`Saved speaker notes for slide ${slideNum}.`, { type: 'success' });
+    },
+    onGenerateNotes: async (slideNum, style = 'short') => {
+      await generateNotesForSlide(slideNum, style);
+    },
+    onReadNotes: text => {
+      if (!text?.trim()) {
+        showToast('No speaker notes to read on this slide.', { type: 'warning' });
+        return;
+      }
+      speakText(text, {
+        lang: voiceCtrl.getState().language,
+        rate: state.preferences.voice_rate,
+        volume: state.preferences.voice_volume,
+      });
+    },
+    onCopyNotes: async text => {
+      await navigator.clipboard?.writeText(text || '').catch(() => {});
+      showToast('Speaker notes copied.', { type: 'success' });
+    },
+    onExportNotes: () => exportSpeakerNotesTxt(),
+    onQuickAi: async mode => {
+      await runInlinePresenterAi(mode);
+    },
+    onToggleVoice: () => voiceCtrl.toggle(),
+    onVoiceLangChange: lang => voiceCtrl.setLanguage(lang),
+    onVoiceTtsChange: flag => voiceCtrl.setTtsEnabled(flag),
+  });
+  return presenterConsole;
+}
 
 const presentationMgr = createPresentationManager({
   onStateChange: slideState => {
     state.aiSlideNumber = slideState.current;
     analyticsTracker.recordSlideVisit(slideState.current, slideState.total);
-    presenterConsole.updateSlideState(slideState, state.customNotesMap);
-    annotationCtrl.syncSlide(slideState.current);
+    presenterConsole?.updateSlideState(slideState, state.customNotesMap);
+    annotationCtrl?.syncSlide(slideState.current);
     pushRemoteState(slideState, presentationMgr.getTimers());
   },
   onPausedChange: paused => {
-    presenterConsole.updateSlideState({ ...presentationMgr.getState(), paused }, state.customNotesMap);
+    presenterConsole?.updateSlideState({ ...presentationMgr.getState(), paused }, state.customNotesMap);
     pushRemoteState(presentationMgr.getState(), presentationMgr.getTimers());
   },
   onFindResult: res => {
@@ -148,11 +194,11 @@ const presentationMgr = createPresentationManager({
     showToast(msg, { type: res.found ? 'success' : 'warning' });
   },
   onTimerTick: timers => {
-    presenterConsole.updateTimers(timers);
+    presenterConsole?.updateTimers(timers);
     pushRemoteState(presentationMgr.getState(), timers);
   },
   onTimeWarning: msg => showToast(msg, { type: 'warning', duration: 5000 }),
-  onScreenInfo: msg => presenterConsole.setScreenTip(msg),
+  onScreenInfo: msg => presenterConsole?.setScreenTip(msg),
   onError: msg => showToast(msg, { type: 'error' }),
   onClosed: async summary => {
     voiceCtrl.stop();
@@ -176,7 +222,7 @@ const voiceCtrl = createVoiceController({
     isPaused: presentationMgr.getState().paused,
   }),
   onStatusChange: voiceState => {
-    presenterConsole.updateVoice(voiceState);
+    presenterConsole?.updateVoice(voiceState);
     if (state.currentPage === 'voicePage') renderActivePage();
   },
   onCommandRecorded: ({ success }) => {
@@ -193,6 +239,32 @@ const voiceCtrl = createVoiceController({
       if (presentationMgr.isPresenting()) presentationMgr.endPresentation(true);
       return;
     }
+    if (action.type === 'SLIDEPILOT_TOGGLE_LASER') {
+      await ensureToolsLoaded();
+      if (annotationCtrl.getState(1).active) annotationCtrl.toggle(false, presentationMgr.getState().current);
+      laserCtrl.toggle();
+      return;
+    }
+    if (action.type === 'SLIDEPILOT_TOGGLE_PEN') {
+      await ensureToolsLoaded();
+      if (laserCtrl.getState().active) laserCtrl.toggle(false);
+      annotationCtrl.toggle(undefined, presentationMgr.getState().current);
+      return;
+    }
+    if (action.type === 'SLIDEPILOT_CLEAR_ANNOTATIONS') {
+      await ensureToolsLoaded();
+      annotationCtrl.clearSlide(presentationMgr.getState().current || 1);
+      return;
+    }
+    if (action.type === 'SLIDEPILOT_TOGGLE_SPOTLIGHT') {
+      await ensureToolsLoaded();
+      spotlightCtrl.toggle();
+      return;
+    }
+    if (action.type === 'SLIDEPILOT_GENERATE_NOTES') {
+      await generateNotesForSlide(presentationMgr.getState().current || state.aiSlideNumber, 'short');
+      return;
+    }
     if (action.type === 'SLIDEPILOT_AI_COMMAND') {
       if (presentationMgr.isPresenting()) {
         await runInlinePresenterAi(action.mode, action.prompt);
@@ -206,15 +278,57 @@ const voiceCtrl = createVoiceController({
   },
 });
 
-// --- Theme & Auth ---
-function applyTheme(theme) {
-  state.theme = theme === 'light' ? 'light' : 'dark';
-  document.body.classList.toggle('light', state.theme === 'light');
-  localStorage.setItem(STORAGE_KEYS.THEME, state.theme);
-  document.querySelector('#setLightTheme')?.setAttribute('aria-pressed', String(state.theme === 'light'));
-  document.querySelector('#setDarkTheme')?.setAttribute('aria-pressed', String(state.theme === 'dark'));
+// --- Preferences & Theme ---
+function applyPreferences(nextPrefs) {
+  state.preferences = nextPrefs;
+  preferencesService.applyDocumentPreferences(nextPrefs);
+  const effectiveTheme = preferencesService.resolveEffectiveTheme(nextPrefs.theme);
+  document.querySelector('#setLightTheme')?.setAttribute('aria-pressed', String(effectiveTheme === 'light'));
+  document.querySelector('#setDarkTheme')?.setAttribute('aria-pressed', String(effectiveTheme === 'dark'));
 }
 
+async function handlePreferenceChange(key, value) {
+  const updatedValue = preferencesService.setPreference(key, value);
+  applyPreferences(preferencesService.getAllPreferences());
+
+  if (key === 'voice_language') voiceCtrl.setLanguage(updatedValue);
+  if (key === 'voice_tts') voiceCtrl.setTtsEnabled(updatedValue);
+  if (key === 'wake_word') voiceCtrl.setWakeGateEnabled(updatedValue);
+  if (key === 'pointer_size' && laserCtrl) laserCtrl.setSize(updatedValue);
+  if (key === 'spotlight_radius' && spotlightCtrl) spotlightCtrl.setRadius(updatedValue);
+
+  if (state.user && state.storageMode === 'cloud') {
+    preferencesService.syncPreferences({ userId: state.user.id }).catch(() => {});
+  }
+  renderActivePage();
+}
+
+function exportSpeakerNotesTxt() {
+  if (!state.extractedDeck) return;
+  const lines = [`SlidePilot AI — Speaker Notes: ${state.activeDeckMeta?.name || 'Presentation'}`, ''];
+  for (const slide of state.extractedDeck.slides) {
+    const note = state.customNotesMap[slide.slideNumber] ?? slide.notes ?? '';
+    lines.push(`=== Slide ${slide.slideNumber}: ${slide.title || 'Untitled'} ===`);
+    lines.push(note.trim() || '(No speaker notes)');
+    lines.push('');
+  }
+  downloadTextFile(`${(state.activeDeckMeta?.name || 'speaker-notes').replace(/[^\w.-]+/g, '_')}_notes.txt`, lines.join('\n'), 'text/plain');
+  showToast('Speaker notes exported as .txt.', { type: 'success' });
+}
+
+function downloadTextFile(filename, content, mime = 'text/plain') {
+  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// --- Auth & Screen Routing ---
 function updateWelcomeAuthUI() {
   const loginBtn = document.querySelector('#showLogin');
   const signUpBtn = document.querySelector('#showSignUp');
@@ -236,8 +350,8 @@ function updateWelcomeAuthUI() {
 function showDashboard() {
   if (!state.user) {
     openLoginModal({
-      setup: false,
-      statusMessage: 'Please log in or sign up with Supabase to access SlidePilot AI.',
+      setup: !authService.hasAnyLocalAccount(),
+      statusMessage: 'Please log in or sign up to access SlidePilot AI.',
     });
     return;
   }
@@ -256,7 +370,7 @@ function showWelcome() {
 function openPage(pageId) {
   if (!state.user) {
     showWelcome();
-    openLoginModal({ setup: false });
+    openLoginModal({ setup: !authService.hasAnyLocalAccount() });
     return;
   }
   state.currentPage = pageId;
@@ -271,12 +385,17 @@ async function handleSignOut() {
   if (presentationMgr.isPresenting()) {
     presentationMgr.endPresentation(true);
   }
+  stopRehearsalMic();
+  clearInterval(rehearsalTimer);
+  rehearsalMgr?.cancel?.();
+  state.rehearsalSnapshot = null;
   voiceCtrl.stop();
   stopSpeaking();
   await authService.signOut();
   state.user = null;
   state.presentations = [];
   state.sessions = [];
+  state.rehearsals = [];
   state.activeDeckMeta = null;
   state.extractedDeck = null;
   state.customNotesMap = {};
@@ -297,7 +416,12 @@ async function refreshLibrary() {
   if (state.currentPage === 'presentationsPage' || state.currentPage === 'recentPage') {
     renderActivePage();
   }
-  state.presentations = await fileManager.list(state.user.id, state.filter);
+  const [decks, usage] = await Promise.all([
+    fileManager.list(state.user.id, state.filter),
+    databaseService.getStorageUsage(state.user.id).catch(() => ({ deckCount: 0, totalBytes: 0 })),
+  ]);
+  state.presentations = decks;
+  state.storageUsage = usage;
   state.loadingLibrary = false;
   renderActivePage();
 }
@@ -306,7 +430,7 @@ async function selectDeckContext(deckId) {
   if (!deckId || !state.user) return null;
   const loaded = await fileManager.loadPlayableFile(state.user.id, deckId);
   if (!loaded) {
-    showToast('Could not locate this presentation file in Supabase Storage.', { type: 'error' });
+    showToast('Could not locate this presentation file.', { type: 'error' });
     return null;
   }
   state.activeDeckMeta = loaded.metadata;
@@ -324,6 +448,16 @@ async function selectDeckContext(deckId) {
 async function handleFileUpload(file, category = 'General') {
   if (!state.user) return null;
   try {
+    const duplicate = await fileManager.findDuplicateCandidate(state.user.id, file);
+    if (duplicate) {
+      const proceed = await showConfirmModal({
+        title: 'Similar presentation already exists',
+        message: `“${duplicate.name}” (${file.name}) is already in your library. Import an additional copy?`,
+        confirmText: 'Import copy',
+      });
+      if (!proceed) return null;
+    }
+
     showToast(`Importing ${file.name}…`);
     const meta = await fileManager.uploadFile(state.user.id, file, { category });
     const extracted = await extractPresentationDeck(file);
@@ -345,13 +479,19 @@ async function handleFileUpload(file, category = 'General') {
 async function launchPresentation(deckId) {
   if (!state.user) return;
   try {
+    if (state.preferences.default_presentation_mode === 'rehearsal') {
+      await selectDeckContext(deckId);
+      openPage('rehearsalPage');
+      return;
+    }
+    const consoleCtrl = await ensurePresenterConsoleLoaded();
     const loaded = await selectDeckContext(deckId);
     if (!loaded) return;
 
     consoleMount.classList.remove('hidden');
-    presenterConsole.mount(state.activeDeckMeta, state.extractedDeck);
-    presenterConsole.updateVoice(voiceCtrl.getState());
-    presenterConsole.updateTools({
+    consoleCtrl.mount(state.activeDeckMeta, state.extractedDeck);
+    consoleCtrl.updateVoice(voiceCtrl.getState());
+    consoleCtrl.updateTools({
       laser: laserCtrl.getState(),
       annotation: annotationCtrl.getState(1),
       spotlight: spotlightCtrl.getState(),
@@ -365,6 +505,9 @@ async function launchPresentation(deckId) {
     });
 
     await presentationMgr.startPresentation(loaded.file, state.activeDeckMeta.id);
+    if (state.preferences.default_zoom && state.preferences.default_zoom !== 1) {
+      presentationMgr.zoomBy(state.preferences.default_zoom);
+    }
     consoleMount.scrollIntoView({ behavior: 'smooth', block: 'start' });
     refreshLibrary();
   } catch (err) {
@@ -372,23 +515,25 @@ async function launchPresentation(deckId) {
   }
 }
 
-async function generateNotesForSlide(slideNum) {
+async function generateNotesForSlide(slideNum, style = 'short') {
   if (!state.extractedDeck) return;
   const slide = state.extractedDeck.slides[slideNum - 1];
   const nextSlide = state.extractedDeck.slides[slideNum] || null;
-  presenterConsole.setNotesValue('Generating AI speaker notes…');
+  presenterConsole?.setNotesValue('Generating speaker notes…');
   try {
     const notes = await aiService.generateSpeakerNotes({
       presentationName: state.activeDeckMeta?.name,
       slide,
       nextSlide,
+      style,
     });
     state.customNotesMap[slideNum] = notes;
-    presenterConsole.setNotesValue(notes);
+    presenterConsole?.setNotesValue(notes);
     await databaseService.saveSpeakerNotes(state.activeDeckMeta.id, state.customNotesMap, state.user.id);
-    showToast('AI speaker notes generated and saved.', { type: 'success' });
+    storageService.syncSpeakerNotesToCloud(state.activeDeckMeta.id, state.customNotesMap).catch(() => {});
+    showToast('Speaker notes generated and saved.', { type: 'success' });
   } catch (err) {
-    presenterConsole.setNotesValue(state.customNotesMap[slideNum] ?? slide?.notes ?? '');
+    presenterConsole?.setNotesValue(state.customNotesMap[slideNum] ?? slide?.notes ?? '');
     showToast(err.message || 'Could not generate AI notes.', { type: 'error' });
   }
 }
@@ -403,7 +548,7 @@ async function runInlinePresenterAi(mode, customPrompt = null) {
     delivery: 'Suggest how I should explain this slide and transition to the next one.',
   };
   const prompt = customPrompt || promptMap[mode] || promptMap.explain;
-  presenterConsole.setAiSnippet('<em>Asking SlidePilot AI…</em>', true);
+  presenterConsole?.setAiSnippet('<em>Asking SlidePilot AI…</em>', true);
   try {
     const updated = await aiAssistant.ask({
       ownerId: state.user?.id,
@@ -419,19 +564,20 @@ async function runInlinePresenterAi(mode, customPrompt = null) {
       onStreamUpdate: msgs => {
         const last = msgs[msgs.length - 1];
         if (last?.role === 'assistant') {
-          presenterConsole.setAiSnippet(`<div class="ai-markdown">${renderSafeMarkdown(last.content || 'Thinking…')}</div>`, true);
+          presenterConsole?.setAiSnippet(`<div class="ai-markdown">${renderSafeMarkdown(last.content || 'Thinking…')}</div>`, true);
         }
       },
     });
     state.aiMessages = updated;
   } catch (err) {
-    presenterConsole.setAiSnippet(`<span style="color:var(--amber);">${escapeHtml(err.message)}</span>`, true);
+    presenterConsole?.setAiSnippet(`<span style="color:var(--amber);">${escapeHtml(err.message)}</span>`, true);
   }
 }
 
-async function handleAiPrompt(prompt, mode = 'chat', includeVisual = false) {
+async function handleAiPrompt(prompt, mode = 'chat', includeVisual = false, replaceLastAssistant = false) {
   if (!state.activeDeckMeta || state.aiSending) return;
   state.aiSending = true;
+  state.aiError = '';
   renderActivePage();
   try {
     state.aiMessages = await aiAssistant.ask({
@@ -445,25 +591,79 @@ async function handleAiPrompt(prompt, mode = 'chat', includeVisual = false) {
       mode,
       history: state.aiMessages,
       includeVisual,
+      replaceLastAssistant,
       onStreamUpdate: msgs => {
         state.aiMessages = msgs;
         renderActivePage();
       },
     });
   } catch (err) {
-    showToast(err.message || 'AI Assistant error.', { type: 'error' });
+    state.aiError = err.message || 'AI Assistant error.';
+    showToast(state.aiError, { type: 'error' });
   } finally {
     state.aiSending = false;
     renderActivePage();
   }
 }
 
+// --- Rehearsal Mode Helpers ---
+function stopRehearsalMic() {
+  state.rehearsalMicListening = false;
+  try { rehearsalRecognition?.abort(); } catch {}
+  rehearsalRecognition = null;
+}
+
+function toggleRehearsalMic() {
+  if (state.rehearsalMicListening) {
+    stopRehearsalMic();
+    renderActivePage();
+    return;
+  }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    showToast('SpeechRecognition is unavailable in this browser. Type your practice notes instead.', { type: 'warning' });
+    return;
+  }
+  const rec = new Recognition();
+  rehearsalRecognition = rec;
+  rec.lang = state.preferences.voice_language || 'en-IN';
+  rec.continuous = true;
+  rec.interimResults = false;
+  rec.onresult = event => {
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (event.results[i].isFinal && rehearsalMgr) {
+        const transcript = event.results[i][0]?.transcript?.trim();
+        if (transcript) {
+          state.rehearsalSnapshot = rehearsalMgr.appendTranscript(transcript);
+          if (state.currentPage === 'rehearsalPage') renderActivePage();
+        }
+      }
+    }
+  };
+  rec.onerror = () => {
+    stopRehearsalMic();
+    if (state.currentPage === 'rehearsalPage') renderActivePage();
+  };
+  rec.onend = () => {
+    if (state.rehearsalMicListening && rehearsalRecognition === rec) {
+      try { rec.start(); } catch { stopRehearsalMic(); }
+    }
+  };
+  state.rehearsalMicListening = true;
+  rec.start();
+  renderActivePage();
+}
+
 // --- Mobile Remote Pairing & Sync ---
 async function openRemotePairingModal() {
   try {
+    const token = await authService.getAccessToken().catch(() => null);
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     const res = await fetch('/api/remote/sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         state: {
           ...presentationMgr.getState(),
@@ -471,21 +671,25 @@ async function openRemotePairingModal() {
         },
       }),
     });
-    if (!res.ok) throw new Error('Remote session endpoint unavailable.');
-    const session = await res.json();
+    const session = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(session.error || 'Remote session endpoint unavailable.');
     closeRemoteSession();
     state.remoteHostSession = session;
 
     const evtSource = new EventSource(
       `/api/remote/events?sessionId=${encodeURIComponent(session.sessionId)}&token=${encodeURIComponent(session.hostToken)}`
     );
-    evtSource.onmessage = event => {
+    evtSource.onmessage = async event => {
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === 'command' && msg.command) {
           if (msg.command.type === 'SLIDEPILOT_LASER') {
             presentationMgr.sendLaser({ ...msg.command, pxSize: 16 });
-            presenterConsole.updateTools({ laser: { ...msg.command, pxSize: 16 } });
+            presenterConsole?.updateTools({ laser: { ...msg.command, pxSize: 16 } });
+          } else if (msg.command.type === 'SLIDEPILOT_SPOTLIGHT') {
+            await ensureToolsLoaded();
+            spotlightCtrl.toggle(Boolean(msg.command.active));
+            if (msg.command.active) spotlightCtrl.move(msg.command.x ?? 0.5, msg.command.y ?? 0.5);
           } else {
             presentationMgr.sendAction(msg.command);
           }
@@ -562,17 +766,20 @@ function closeRemoteSession() {
   state.remoteHostSession = null;
 }
 
-// --- Render Active View ---
-function renderActivePage() {
+// --- Lazy-Loaded View Renderer ---
+async function renderActivePage() {
   const container = document.getElementById(state.currentPage);
   if (!container) return;
 
   if (state.currentPage === 'dashboardPage') {
-    const analyticsSummary = aggregateAnalytics(state.sessions, state.presentations.length);
+    const analyticsSummary = aggregateAnalytics(state.sessions, state.presentations.length, state.rehearsals);
     renderDashboardView(container, {
       user: state.user,
       presentations: state.presentations,
+      sessions: state.sessions,
+      rehearsals: state.rehearsals,
       analyticsSummary,
+      aiStatus: state.aiStatus,
       onNavigate: page => openPage(page),
       onUploadClick: () => hiddenFileInput.click(),
       onSelectPresentation: async id => {
@@ -589,6 +796,8 @@ function renderActivePage() {
   }
 
   if (state.currentPage === 'presentationsPage' || state.currentPage === 'recentPage') {
+    const { renderLibraryView } = await import('./components/library.js');
+    if (state.currentPage !== 'presentationsPage' && state.currentPage !== 'recentPage') return;
     const isRecent = state.currentPage === 'recentPage';
     const items = isRecent ? state.presentations.slice(0, 12) : state.presentations;
     renderLibraryView(container, {
@@ -665,6 +874,8 @@ function renderActivePage() {
   }
 
   if (state.currentPage === 'aiPage') {
+    const { renderAiChatView } = await import('./components/ai-chat.js');
+    if (state.currentPage !== 'aiPage') return;
     renderAiChatView(container, {
       presentations: state.presentations,
       activeDeckMeta: state.activeDeckMeta,
@@ -672,7 +883,9 @@ function renderActivePage() {
       currentSlide: state.aiSlideNumber,
       messages: state.aiMessages,
       aiStatus: state.aiStatus,
+      selectedProvider: state.preferences.ai_provider || 'auto',
       isSending: state.aiSending,
+      lastError: state.aiError,
       onSelectDeck: async id => {
         await selectDeckContext(id);
         renderActivePage();
@@ -681,7 +894,14 @@ function renderActivePage() {
         state.aiSlideNumber = num;
         renderActivePage();
       },
-      onSendPrompt: (prompt, mode, includeVisual) => handleAiPrompt(prompt, mode, includeVisual),
+      onSelectProvider: prov => handlePreferenceChange('ai_provider', prov),
+      onSendPrompt: (prompt, mode, includeVisual) => handleAiPrompt(prompt, mode, includeVisual, false),
+      onRegenerateLast: () => {
+        const lastUser = [...state.aiMessages].reverse().find(m => m.role === 'user');
+        if (lastUser) {
+          handleAiPrompt(lastUser.content, lastUser.mode || 'chat', lastUser.mode === 'diagram', true);
+        }
+      },
       onClearChat: async () => {
         if (!state.activeDeckMeta || !state.user) return;
         await aiAssistant.clearMessages(state.activeDeckMeta.id, state.user.id);
@@ -696,9 +916,86 @@ function renderActivePage() {
     return;
   }
 
+  if (state.currentPage === 'rehearsalPage') {
+    const [{ renderRehearsalView }, { createRehearsalManager }] = await Promise.all([
+      import('./components/rehearsal-view.js'),
+      import('./modules/rehearsal.js'),
+    ]);
+    if (state.currentPage !== 'rehearsalPage') return;
+    if (!rehearsalMgr) rehearsalMgr = createRehearsalManager();
+
+    renderRehearsalView(container, {
+      presentations: state.presentations,
+      activeDeckMeta: state.activeDeckMeta,
+      extractedDeck: state.extractedDeck,
+      rehearsalSnapshot: state.rehearsalSnapshot,
+      micListening: state.rehearsalMicListening,
+      micSupported: Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
+      lastReport: state.rehearsalLastReport,
+      pastRehearsals: state.rehearsals,
+      onSelectDeck: async id => {
+        await selectDeckContext(id);
+        renderActivePage();
+      },
+      onStart: () => {
+        if (!state.extractedDeck || !state.user) return;
+        state.rehearsalLastReport = null;
+        state.rehearsalSnapshot = rehearsalMgr.start({
+          ownerId: state.user.id,
+          deckMeta: state.activeDeckMeta,
+          extractedDeck: state.extractedDeck,
+          customNotesMap: state.customNotesMap,
+        });
+        clearInterval(rehearsalTimer);
+        rehearsalTimer = setInterval(() => {
+          if (!rehearsalMgr || !state.rehearsalSnapshot) return;
+          state.rehearsalSnapshot = rehearsalMgr.tick();
+          if (state.currentPage === 'rehearsalPage') renderActivePage();
+        }, 1000);
+        renderActivePage();
+      },
+      onTogglePause: () => {
+        if (!rehearsalMgr || !state.rehearsalSnapshot) return;
+        state.rehearsalSnapshot = rehearsalMgr.setPaused(!state.rehearsalSnapshot.paused);
+        renderActivePage();
+      },
+      onStop: async () => {
+        clearInterval(rehearsalTimer);
+        stopRehearsalMic();
+        if (!rehearsalMgr) return;
+        const report = await rehearsalMgr.finish({ useAi: true });
+        state.rehearsalSnapshot = null;
+        state.rehearsalLastReport = report;
+        if (state.user) {
+          state.rehearsals = await databaseService.listRehearsalSessions(state.user.id).catch(() => []);
+        }
+        showToast('Rehearsal completed and report saved.', { type: 'success' });
+        renderActivePage();
+      },
+      onChangeSlide: num => {
+        if (!rehearsalMgr) return;
+        state.rehearsalSnapshot = rehearsalMgr.goToSlide(num);
+        renderActivePage();
+      },
+      onToggleMic: () => toggleRehearsalMic(),
+      onTranscriptChange: (slideNum, text) => {
+        if (!rehearsalMgr) return;
+        state.rehearsalSnapshot = rehearsalMgr.setSlideTranscript(slideNum, text);
+      },
+      onDismissReport: () => {
+        state.rehearsalLastReport = null;
+        renderActivePage();
+      },
+    });
+    return;
+  }
+
   if (state.currentPage === 'analyticsPage') {
+    const { renderAnalyticsView } = await import('./components/analytics-view.js');
+    if (state.currentPage !== 'analyticsPage') return;
     renderAnalyticsView(container, {
       sessions: state.sessions,
+      rehearsals: state.rehearsals,
       totalDecks: state.presentations.length,
       selectedSessionId: state.selectedReportId,
       aiRecommendations: state.aiRecommendations,
@@ -716,34 +1013,109 @@ function renderActivePage() {
           showToast(err.message || 'Could not generate AI insights.', { type: 'warning' });
         }
       },
+      onExportCsv: () => {
+        const csv = formatAnalyticsCsv(state.sessions, state.rehearsals);
+        downloadTextFile('slidepilot-analytics-report.csv', csv, 'text/csv');
+        showToast('Exported analytics CSV.', { type: 'success' });
+      },
+      onExportJson: () => {
+        const json = JSON.stringify({
+          exportedAt: new Date().toISOString(),
+          summary: aggregateAnalytics(state.sessions, state.presentations.length, state.rehearsals),
+          presentationSessions: state.sessions,
+          rehearsalSessions: state.rehearsals,
+        }, null, 2);
+        downloadTextFile('slidepilot-analytics-report.json', json, 'application/json');
+        showToast('Exported analytics JSON.', { type: 'success' });
+      },
     });
     return;
   }
 
   if (state.currentPage === 'voicePage') {
+    const { renderVoiceView } = await import('./components/voice-settings.js');
+    if (state.currentPage !== 'voicePage') return;
     renderVoiceView(container, {
       voiceState: voiceCtrl.getState(),
       onToggleVoice: () => voiceCtrl.toggle(),
-      onLanguageChange: lang => {
-        voiceCtrl.setLanguage(lang);
-        if (state.user) {
-          databaseService.updateProfile(state.user.id, { preferredVoiceLang: lang }).catch(() => {});
-        }
-      },
-      onTtsChange: flag => voiceCtrl.setTtsEnabled(flag),
-      onWakeGateChange: flag => voiceCtrl.setWakeGateEnabled(flag),
+      onLanguageChange: lang => handlePreferenceChange('voice_language', lang),
+      onTtsChange: flag => handlePreferenceChange('voice_tts', flag),
+      onWakeGateChange: flag => handlePreferenceChange('wake_word', flag),
     });
     return;
   }
 
   if (state.currentPage === 'settingsPage') {
+    const { renderSettingsView } = await import('./components/settings-view.js');
+    if (state.currentPage !== 'settingsPage') return;
     renderSettingsView(container, {
-      theme: state.theme,
-      supabaseConfigured: authService.isConfigured(),
-      storageBucket: storageService.getBucket(),
+      preferences: state.preferences,
+      storageMode: state.storageMode,
+      cloudAvailable: storageService.isCloudAvailable(),
+      storageUsage: state.storageUsage,
       user: state.user,
       aiStatus: state.aiStatus,
-      onThemeChange: applyTheme,
+      onPreferenceChange: handlePreferenceChange,
+      onResetPreferences: async () => {
+        const reset = preferencesService.resetPreferences();
+        applyPreferences(reset);
+        if (state.user && state.storageMode === 'cloud') {
+          await preferencesService.syncPreferences({ userId: state.user.id });
+        }
+        showToast('Preferences reset to defaults.', { type: 'success' });
+        renderActivePage();
+      },
+      onStorageModeChange: async mode => {
+        try {
+          state.storageMode = setStorageMode(mode);
+          document.querySelector('#topModeText').textContent = state.storageMode === 'cloud' ? 'Cloud Mode' : 'Local Mode';
+          updateSidebarUser(sidebarEl, state.user, state.storageMode);
+          await refreshLibrary();
+          if (state.storageMode === 'cloud' && state.user) {
+            await preferencesService.loadUserPreferences({ userId: state.user.id });
+            applyPreferences(preferencesService.getAllPreferences());
+          }
+          showToast(`Switched to ${state.storageMode === 'cloud' ? 'Cloud Mode' : 'Local Mode'}.`, { type: 'success' });
+        } catch (err) {
+          showToast(err.message, { type: 'warning' });
+        }
+      },
+      onExportBackup: async () => {
+        if (!state.user) return;
+        try {
+          showToast('Preparing workspace backup…');
+          const backup = await databaseService.exportUserData(state.user.id);
+          downloadTextFile(`slidepilot-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(backup), 'application/json');
+          showToast('Backup exported.', { type: 'success' });
+        } catch (err) {
+          showToast(err.message || 'Backup export failed.', { type: 'error' });
+        }
+      },
+      onImportBackup: async file => {
+        if (!state.user) return;
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const result = await databaseService.importUserData(state.user.id, parsed);
+          await loadAuthenticatedWorkspace();
+          showToast(`Imported ${result.importedPresentations} presentation(s).`, { type: 'success' });
+        } catch (err) {
+          showToast(err.message || 'Invalid backup file.', { type: 'error' });
+        }
+      },
+      onClearLocalData: async () => {
+        if (!state.user) return;
+        const confirmed = await showConfirmModal({
+          title: 'Delete all local data?',
+          message: 'This removes all local IndexedDB presentations, speaker notes, AI chats, analytics, and rehearsals for this account. Cloud data in Supabase is not deleted.',
+          confirmText: 'Delete local data',
+          danger: true,
+        });
+        if (!confirmed) return;
+        await databaseService.clearUserLocalData(state.user.id);
+        await loadAuthenticatedWorkspace();
+        showToast('Local IndexedDB data cleared.', { type: 'success' });
+      },
       onOpenAuthModal: () => {
         showWelcome();
         openLoginModal({ setup: false });
@@ -754,6 +1126,8 @@ function renderActivePage() {
   }
 
   if (state.currentPage === 'helpPage') {
+    const { renderHelpCenterView } = await import('./components/help-center.js');
+    if (state.currentPage !== 'helpPage') return;
     renderHelpCenterView(container);
   }
 }
@@ -771,12 +1145,9 @@ function setAuthMode(setup) {
 }
 function openLoginModal({ setup = false, statusMessage = '' } = {}) {
   setAuthMode(setup);
-  if (!authService.isConfigured()) {
-    document.querySelector('#loginStatus').textContent =
-      'Supabase backend is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.';
-  } else if (statusMessage) {
-    document.querySelector('#loginStatus').textContent = statusMessage;
-  }
+  const lastEmail = authService.getLastSignedInEmail();
+  if (lastEmail && !setup) document.querySelector('#loginEmail').value = lastEmail;
+  if (statusMessage) document.querySelector('#loginStatus').textContent = statusMessage;
   loginPanel.classList.remove('hidden');
   (setup ? document.querySelector('#loginName') : document.querySelector('#loginEmail')).focus();
 }
@@ -802,22 +1173,27 @@ document.querySelector('#loginForm').addEventListener('submit', async e => {
   const name = document.querySelector('#loginName').value.trim();
   const email = document.querySelector('#loginEmail').value.trim();
   const password = document.querySelector('#loginPassword').value;
-  statusEl.textContent = 'Authenticating with Supabase…';
+  statusEl.textContent = 'Signing in…';
   try {
-    if (state.accountSetupMode) {
-      const result = await authService.signUp({ name, email, password });
-      if (result.needsEmailConfirmation) {
-        document.querySelector('#loginPassword').value = '';
-        setAuthMode(false);
-        statusEl.textContent = 'Account created! Please confirm your email address, then log in.';
-        showToast('Verification email sent. Confirm your email to log in.', { type: 'success' });
-        return;
+    if (authService.isCloudAuthAvailable() && state.storageMode === 'cloud') {
+      if (state.accountSetupMode) {
+        const res = await authService.signUpCloud({ name, email, password });
+        if (res?.needsEmailConfirmation) {
+          document.querySelector('#loginPassword').value = '';
+          setAuthMode(false);
+          statusEl.textContent = 'Account created! Please confirm your email, then log in.';
+          showToast('Verification email sent.', { type: 'success' });
+          return;
+        }
+      } else {
+        await authService.signInCloud({ email, password });
       }
     } else {
-      await authService.signIn({ email, password });
+      if (state.accountSetupMode) await authService.signUpLocal({ name, email, password });
+      else await authService.signInLocal({ email, password });
     }
     state.user = await authService.getCurrentUser();
-    if (!state.user) throw new Error('Could not establish Supabase user session.');
+    if (!state.user) throw new Error('Could not establish user session.');
     document.querySelector('#loginPassword').value = '';
     loginPanel.classList.add('hidden');
     await loadAuthenticatedWorkspace();
@@ -831,15 +1207,18 @@ document.querySelector('#loginForm').addEventListener('submit', async e => {
 // --- Global Controls & Shortcuts ---
 document.querySelector('#enterDashboard').addEventListener('click', () => {
   if (state.user) showDashboard();
-  else openLoginModal({ setup: false, statusMessage: 'Log in or sign up with Supabase to access your workspace.' });
+  else openLoginModal({ setup: !authService.hasAnyLocalAccount(), statusMessage: 'Log in or sign up to access your workspace.' });
 });
 document.querySelector('#welcomeQuickUpload').addEventListener('click', () => {
   if (state.user) handleSignOut();
   else openLoginModal({ setup: true });
 });
-document.querySelector('#welcomeTheme').addEventListener('click', () => applyTheme(state.theme === 'light' ? 'dark' : 'light'));
-document.querySelector('#setLightTheme').addEventListener('click', () => applyTheme('light'));
-document.querySelector('#setDarkTheme').addEventListener('click', () => applyTheme('dark'));
+document.querySelector('#welcomeTheme').addEventListener('click', () => {
+  const effective = preferencesService.resolveEffectiveTheme(state.preferences.theme);
+  handlePreferenceChange('theme', effective === 'light' ? 'dark' : 'light');
+});
+document.querySelector('#setLightTheme').addEventListener('click', () => handlePreferenceChange('theme', 'light'));
+document.querySelector('#setDarkTheme').addEventListener('click', () => handlePreferenceChange('theme', 'dark'));
 document.querySelector('#mobileMenuBtn').addEventListener('click', () => sidebarEl.classList.toggle('open'));
 
 hiddenFileInput.addEventListener('change', async e => {
@@ -859,12 +1238,13 @@ document.querySelector('#globalSearchInput').addEventListener('input', e => {
   refreshLibrary();
 });
 
-window.addEventListener('keydown', event => {
+window.addEventListener('keydown', async event => {
   if (event.key === 'Escape') {
     loginPanel.classList.add('hidden');
     sidebarEl.classList.remove('open');
   }
 
+  if (state.preferences.keyboard_shortcuts_enabled === false) return;
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (!presentationMgr.isPresenting()) return;
@@ -883,23 +1263,36 @@ window.addEventListener('keydown', event => {
   } else if (event.key === '0') {
     presentationMgr.resetZoom();
   } else if (key === 'l') {
+    await ensureToolsLoaded();
     laserCtrl.toggle();
   } else if (key === 'd') {
+    await ensureToolsLoaded();
     annotationCtrl.toggle(undefined, presentationMgr.getState().current);
   } else if (key === 's') {
+    await ensureToolsLoaded();
     spotlightCtrl.toggle();
+  } else if (key === 'b' && state.activeDeckMeta && state.user) {
+    const slideNum = presentationMgr.getState().current || 1;
+    const bookmarks = await fileManager.toggleBookmark(state.user.id, state.activeDeckMeta.id, slideNum);
+    state.activeDeckMeta = { ...state.activeDeckMeta, bookmarks };
+    presenterConsole?.setBookmarks(bookmarks);
   } else if (key === 'p') {
     presentationMgr.setPaused(!presentationMgr.getState().paused);
   } else if (key === 'g') {
-    presenterConsole.toggleOverviewExternal();
+    presenterConsole?.toggleOverviewExternal();
   }
 });
 
 async function loadAuthenticatedWorkspace() {
   if (!state.user) return;
-  document.querySelector('#topModeText').textContent = 'Supabase Cloud';
+  if (state.user.mode === 'cloud' && storageService.isCloudAvailable()) {
+    state.storageMode = setStorageMode('cloud');
+  }
+
+  document.querySelector('#topModeText').textContent = state.storageMode === 'cloud' ? 'Cloud Mode' : 'Local Mode';
   renderSidebar(sidebarEl, {
     user: state.user,
+    storageMode: state.storageMode,
     onNavigate: pageId => openPage(pageId),
     onBackHome: showWelcome,
     onSignOut: handleSignOut,
@@ -911,24 +1304,24 @@ async function loadAuthenticatedWorkspace() {
   state.customNotesMap = {};
   state.aiMessages = [];
 
-  const [aiStatus, sessions, decks, profile] = await Promise.all([
+  if (state.storageMode === 'cloud' && getSupabaseClient()) {
+    await preferencesService.loadUserPreferences({ userId: state.user.id });
+    applyPreferences(preferencesService.getAllPreferences());
+  }
+
+  const [aiStatus, sessions, rehearsals, decks, usage] = await Promise.all([
     aiService.getStatus(),
     databaseService.listAnalyticsSessions(state.user.id).catch(() => []),
+    databaseService.listRehearsalSessions(state.user.id).catch(() => []),
     fileManager.list(state.user.id, state.filter).catch(() => []),
-    databaseService.getProfile(state.user.id).catch(() => null),
+    databaseService.getStorageUsage(state.user.id).catch(() => ({ deckCount: 0, totalBytes: 0 })),
   ]);
-
-  if (profile?.preferred_voice_lang) {
-    voiceCtrl.setLanguage(profile.preferred_voice_lang);
-  }
-  if (profile?.full_name) {
-    state.user.name = profile.full_name;
-    updateSidebarUser(sidebarEl, state.user);
-  }
 
   state.aiStatus = aiStatus;
   state.sessions = sessions;
+  state.rehearsals = rehearsals;
   state.presentations = decks;
+  state.storageUsage = usage;
   state.loadingLibrary = false;
 
   if (decks[0]) {
@@ -942,22 +1335,12 @@ async function loadAuthenticatedWorkspace() {
 let authInitialized = false;
 
 async function init() {
-  applyTheme(state.theme);
+  applyPreferences(preferencesService.getAllPreferences());
+
   authService.onAuthStateChange(async (event, nextUser) => {
     if (!authInitialized) return;
-    if (event === 'SIGNED_OUT') {
-      if (state.user) {
-        state.user = null;
-        state.presentations = [];
-        state.sessions = [];
-        state.activeDeckMeta = null;
-        state.extractedDeck = null;
-        state.customNotesMap = {};
-        state.aiMessages = [];
-        consoleMount.classList.add('hidden');
-        sidebarEl.innerHTML = '';
-        showWelcome();
-      }
+    if (event === 'SIGNED_OUT' && state.user?.mode === 'cloud') {
+      await handleSignOut();
       return;
     }
     if (event === 'SIGNED_IN' && nextUser && !state.user) {
@@ -968,7 +1351,7 @@ async function init() {
     }
   });
 
-  state.user = await authService.getCurrentUser().catch(() => null);
+  state.user = await authService.getCurrentUser();
   authInitialized = true;
   updateWelcomeAuthUI();
 
@@ -977,9 +1360,6 @@ async function init() {
     showDashboard();
   } else {
     showWelcome();
-    if (!authService.isConfigured()) {
-      showToast('Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env to enable Supabase.', { type: 'warning', duration: 6000 });
-    }
   }
 }
 

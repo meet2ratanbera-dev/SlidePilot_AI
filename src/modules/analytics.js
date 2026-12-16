@@ -1,5 +1,6 @@
 import { createId } from '../utils/helpers.js';
 import { databaseService } from '../services/database-service.js';
+import { storageService } from '../services/storage-service.js';
 
 export function createAnalyticsTracker() {
   let activeSession = null;
@@ -14,7 +15,7 @@ export function createAnalyticsTracker() {
       presentationName: presentationName || 'Untitled',
       totalSlides: totalSlides || 1,
       visitedSlides: [1],
-      slideDurations: {}, // slideNumber -> seconds
+      slideDurations: {},
       navigationHistory: [{ slide: 1, at: new Date(now).toISOString() }],
       voiceTotal: 0,
       voiceSuccess: 0,
@@ -91,6 +92,7 @@ export function createAnalyticsTracker() {
     activeSession = null;
     if (ownerId) {
       await databaseService.saveAnalyticsSession(completed, ownerId);
+      storageService.syncAnalyticsToCloud(completed).catch(() => {});
     }
     return completed;
   }
@@ -104,7 +106,7 @@ export function createAnalyticsTracker() {
   };
 }
 
-export function aggregateAnalytics(sessions = [], totalDecks = 0) {
+export function aggregateAnalytics(sessions = [], totalDecks = 0, rehearsals = []) {
   const totalSessions = sessions.length;
   const totalDurationSeconds = sessions.reduce((acc, s) => acc + (s.durationSeconds || 0), 0);
   const totalSlidesPresented = sessions.reduce((acc, s) => acc + (s.slidesCovered || 0), 0);
@@ -113,6 +115,12 @@ export function aggregateAnalytics(sessions = [], totalDecks = 0) {
   const voiceFailed = sessions.reduce((acc, s) => acc + (s.voiceFailed || 0), 0);
   const averageSlideDuration = totalSlidesPresented > 0
     ? Math.round(totalDurationSeconds / totalSlidesPresented)
+    : 0;
+
+  const rehearsalSessions = rehearsals.length;
+  const totalRehearsalDuration = rehearsals.reduce((acc, r) => acc + (r.durationSeconds || 0), 0);
+  const averageRehearsalDuration = rehearsalSessions > 0
+    ? Math.round(totalRehearsalDuration / rehearsalSessions)
     : 0;
 
   const slideVisitCounts = new Map();
@@ -137,6 +145,51 @@ export function aggregateAnalytics(sessions = [], totalDecks = 0) {
     voiceTotal,
     voiceSuccess,
     voiceFailed,
+    rehearsalSessions,
+    averageRehearsalDuration,
     mostVisitedSlides,
   };
+}
+
+export function formatAnalyticsCsv(sessions = [], rehearsals = []) {
+  const escapeCsv = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const headers = [
+    'type',
+    'id',
+    'presentationName',
+    'totalSlides',
+    'slidesCoveredOrPractised',
+    'durationSeconds',
+    'voiceTotal',
+    'voiceSuccess',
+    'startedAt',
+    'endedAt',
+  ];
+  const rows = [
+    ...sessions.map(s => [
+      'presentation',
+      s.id,
+      s.presentationName,
+      s.totalSlides,
+      s.slidesCovered,
+      s.durationSeconds,
+      s.voiceTotal,
+      s.voiceSuccess,
+      s.startedAt,
+      s.endedAt,
+    ]),
+    ...rehearsals.map(r => [
+      'rehearsal',
+      r.id,
+      r.presentationName,
+      r.totalSlides,
+      r.slidesPractised,
+      r.durationSeconds,
+      0,
+      0,
+      r.startedAt,
+      r.endedAt,
+    ]),
+  ];
+  return [headers.join(','), ...rows.map(row => row.map(escapeCsv).join(','))].join('\n');
 }

@@ -123,6 +123,13 @@ export function interpretPresentationCommand(transcript, { isPaused = false } = 
       spoken: 'Generating speaking suggestions.',
     };
   }
+  if (includesAny(text, ['generate speaker notes', 'create speaker notes', 'write speaker notes'])) {
+    return {
+      action: { type: 'SLIDEPILOT_GENERATE_NOTES' },
+      label: 'AI: Generate speaker notes',
+      spoken: 'Generating speaker notes for this slide.',
+    };
+  }
   const askAiMatch = text.match(/\b(?:ask ai|ask slidepilot)\s+(?:about\s+)?(.+)$/);
   if (askAiMatch?.[1]) {
     return {
@@ -130,6 +137,20 @@ export function interpretPresentationCommand(transcript, { isPaused = false } = 
       label: `AI: ${askAiMatch[1].trim()}`,
       spoken: 'Asking SlidePilot AI.',
     };
+  }
+
+  // 2b. Annotation & Presenter Tool Voice Commands
+  if (includesAny(text, ['activate laser pointer', 'enable laser pointer', 'laser pointer', 'turn on laser'])) {
+    return { action: { type: 'SLIDEPILOT_TOGGLE_LASER' }, label: 'Toggle laser pointer', spoken: 'Toggling laser pointer.' };
+  }
+  if (includesAny(text, ['activate digital pen', 'enable digital pen', 'digital pen', 'drawing pen'])) {
+    return { action: { type: 'SLIDEPILOT_TOGGLE_PEN' }, label: 'Toggle digital pen', spoken: 'Toggling digital pen.' };
+  }
+  if (includesAny(text, ['clear annotations', 'erase annotations', 'clear drawings', 'wipe slide'])) {
+    return { action: { type: 'SLIDEPILOT_CLEAR_ANNOTATIONS' }, label: 'Clear annotations', spoken: 'Clearing annotations.' };
+  }
+  if (includesAny(text, ['activate spotlight', 'enable spotlight', 'spotlight mode', 'turn on spotlight'])) {
+    return { action: { type: 'SLIDEPILOT_TOGGLE_SPOTLIGHT' }, label: 'Toggle spotlight', spoken: 'Toggling spotlight.' };
   }
 
   // 3. Multi-slide relative navigation ("move back two slides", "go forward 3 slides")

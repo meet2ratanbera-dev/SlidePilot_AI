@@ -2,8 +2,8 @@ import { GoogleGenAI } from '@google/genai';
 import { BaseAIProvider } from './base-provider.js';
 
 export class GeminiProvider extends BaseAIProvider {
-  constructor({ apiKey, model = 'gemini-4-hydrogen' } = {}) {
-    super({ id: 'gemini', name: 'Google Gemini', model });
+  constructor({ apiKey, model = 'gemini-2.5-flash' } = {}) {
+    super({ id: 'gemini', name: 'Google Gemini (Free Tier)', model, supportsVision: true });
     this.apiKey = apiKey || '';
     this.client = this.apiKey ? new GoogleGenAI({ apiKey: this.apiKey }) : null;
   }

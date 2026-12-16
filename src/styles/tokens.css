@@ -1,41 +1,41 @@
-/* SlidePilot AI Design System Tokens
- * Inspired by Linear, Raycast & Notion — dark navy primary with subtle purple/blue gradients & light mode support.
+/* SlidePilot AI v3.0 Design System Tokens
+ * Refined Linear/Raycast/Notion dark glass palette + light mode & reduced-motion support.
  */
 :root {
   color-scheme: dark;
 
-  /* Typography */
-  --font-sans: 'Inter', 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* Typography (Max 2 primary font families) */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Manrope', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Core Surfaces (Dark Navy) */
-  --bg: #070b18;
-  --bg-elevated: #0c1226;
-  --surface: rgba(15, 23, 45, 0.78);
-  --surface-solid: #0f172d;
-  --surface-2: rgba(23, 33, 62, 0.75);
-  --surface-hover: rgba(33, 47, 88, 0.65);
+  /* Core Surfaces */
+  --bg: #0B1020;
+  --bg-elevated: #111827;
+  --surface: rgba(17, 24, 39, 0.84);
+  --surface-solid: #111827;
+  --surface-2: rgba(255, 255, 255, 0.04);
+  --surface-hover: rgba(255, 255, 255, 0.08);
 
   /* Borders & Hairlines */
-  --border: rgba(124, 145, 206, 0.16);
-  --border-strong: rgba(139, 128, 255, 0.34);
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(124, 131, 255, 0.38);
 
   /* Text */
   --text: #f3f6ff;
-  --text-secondary: #c0cbe6;
-  --muted: #8b99ba;
+  --text-secondary: #cbd5e1;
+  --muted: #94a3b8;
 
   /* Brand & Accents */
-  --primary: #7c6bff;
-  --primary-strong: #6652ff;
-  --blue: #4f9cff;
-  --purple: #a55eff;
-  --teal: #34d399;
-  --amber: #f59e0b;
+  --primary: #7C83FF;
+  --primary-strong: #6366f1;
+  --blue: #38BDF8;
+  --purple: #7C83FF;
+  --teal: #22C55E;
+  --amber: #F59E0B;
   --danger: #f43f5e;
-  --gradient-brand: linear-gradient(120deg, #538dff 0%, #7c5cff 55%, #b44eff 100%);
-  --gradient-soft: linear-gradient(135deg, rgba(83, 141, 255, 0.14), rgba(165, 94, 255, 0.14));
+  --gradient-brand: linear-gradient(120deg, #38BDF8 0%, #7C83FF 100%);
+  --gradient-soft: linear-gradient(135deg, rgba(56, 189, 248, 0.12), rgba(124, 131, 255, 0.14));
 
   /* Radii */
   --radius-xs: 6px;
@@ -47,9 +47,9 @@
 
   /* Shadows & Blur */
   --shadow-sm: 0 4px 14px rgba(3, 7, 18, 0.28);
-  --shadow-md: 0 14px 38px rgba(2, 6, 20, 0.48);
-  --shadow-lg: 0 28px 80px rgba(2, 5, 16, 0.68);
-  --shadow-glow: 0 8px 30px rgba(124, 107, 255, 0.28);
+  --shadow-md: 0 14px 38px rgba(2, 6, 20, 0.45);
+  --shadow-lg: 0 28px 80px rgba(2, 5, 16, 0.65);
+  --shadow-glow: 0 8px 28px rgba(124, 131, 255, 0.25);
   --glass-blur: blur(18px);
 
   /* Spacing Scale */
@@ -71,22 +71,46 @@ body.light {
   color-scheme: light;
   --bg: #f4f6fb;
   --bg-elevated: #ffffff;
-  --surface: rgba(255, 255, 255, 0.88);
+  --surface: rgba(255, 255, 255, 0.92);
   --surface-solid: #ffffff;
-  --surface-2: rgba(238, 242, 251, 0.86);
-  --surface-hover: rgba(227, 233, 248, 0.88);
-  --border: rgba(35, 52, 94, 0.12);
-  --border-strong: rgba(98, 72, 255, 0.3);
-  --text: #11182c;
-  --text-secondary: #33415f;
-  --muted: #5c6b8a;
-  --primary: #5e48ff;
-  --primary-strong: #4a34ee;
-  --teal: #059669;
+  --surface-2: rgba(241, 245, 249, 0.9);
+  --surface-hover: rgba(226, 232, 240, 0.78);
+  --border: rgba(30, 41, 59, 0.12);
+  --border-strong: rgba(99, 102, 241, 0.34);
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --muted: #64748b;
+  --primary: #5b63f6;
+  --primary-strong: #4f46e5;
+  --blue: #0284c7;
+  --teal: #16a34a;
   --amber: #d97706;
   --danger: #e11d48;
-  --shadow-sm: 0 3px 12px rgba(20, 32, 68, 0.06);
-  --shadow-md: 0 12px 32px rgba(22, 35, 74, 0.09);
-  --shadow-lg: 0 24px 64px rgba(22, 35, 74, 0.14);
-  --shadow-glow: 0 10px 26px rgba(94, 72, 255, 0.22);
+  --shadow-sm: 0 3px 12px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.12);
+  --shadow-glow: 0 10px 26px rgba(91, 99, 246, 0.2);
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+body.reduced-motion *,
+body.reduced-motion *::before,
+body.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

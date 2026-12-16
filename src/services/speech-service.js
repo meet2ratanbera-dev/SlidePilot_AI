@@ -6,13 +6,14 @@ export function isSpeechSynthesisSupported() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
-export function speakText(text, { lang = 'en-IN', rate = 1.04 } = {}) {
+export function speakText(text, { lang = 'en-IN', rate = 1.04, volume = 1 } = {}) {
   if (!isSpeechSynthesisSupported() || !text) return;
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(String(text));
     utterance.lang = lang;
-    utterance.rate = rate;
+    utterance.rate = Math.max(0.5, Math.min(2, Number(rate) || 1.04));
+    utterance.volume = Math.max(0, Math.min(1, Number(volume) ?? 1));
     window.speechSynthesis.speak(utterance);
   } catch {
     // Gracefully ignore restricted TTS contexts

@@ -1,11 +1,5 @@
-import { parse, renderSlideToSvg, slideText } from '@web-ppt/core';
-import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { MESSAGE_TYPES } from './utils/constants.js';
 import { escapeHtml } from './utils/helpers.js';
-import { renderStrokesToCanvas } from './modules/annotations.js';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const stage = document.querySelector('#stage');
 const title = document.querySelector('#title');
@@ -18,11 +12,36 @@ const annotationLayer = document.querySelector('#annotationLayer');
 
 let presentation = null;
 let pdfDocument = null;
+let pptEngine = null;
+let annotationRenderer = null;
 let slideIndex = 0;
 let zoom = 1;
 let panX = 0;
 let panY = 0;
 let navigationHistory = [];
+
+async function getAnnotationRenderer() {
+  if (!annotationRenderer) {
+    annotationRenderer = await import('./modules/annotation-renderer.js');
+  }
+  return annotationRenderer;
+}
+
+async function getPptEngine() {
+  if (!pptEngine) {
+    pptEngine = await import('@web-ppt/core');
+  }
+  return pptEngine;
+}
+
+async function getPdfEngine() {
+  const [pdfjsLib, workerMod] = await Promise.all([
+    import('pdfjs-dist/build/pdf.mjs'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+  return pdfjsLib;
+}
 
 function targetOrigin() {
   return window.location.origin === 'null' ? '*' : window.location.origin;
@@ -133,7 +152,10 @@ window.addEventListener('message', async event => {
     return;
   }
   if (data.type === MESSAGE_TYPES.ANNOTATION) {
-    renderStrokesToCanvas(annotationLayer, data.strokes || [], data.draftStroke || null);
+    const strokes = data.strokes || [];
+    if (!strokes.length && !data.draftStroke && !annotationRenderer) return;
+    const { renderStrokesToCanvas } = await getAnnotationRenderer();
+    renderStrokesToCanvas(annotationLayer, strokes, data.draftStroke || null);
     return;
   }
 
@@ -158,6 +180,7 @@ async function showPdf(bytes) {
   presentation?.dispose?.();
   navigationHistory = [];
   presentation = null;
+  const pdfjsLib = await getPdfEngine();
   pdfDocument = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
   slideIndex = 0;
   zoom = 1;
@@ -173,6 +196,7 @@ async function showPowerPoint(bytes) {
   pdfDocument?.destroy?.();
   navigationHistory = [];
   pdfDocument = null;
+  const { parse } = await getPptEngine();
   presentation = await parse(bytes);
   if (!presentation.slides.length) throw new Error('No slides were found in this PowerPoint file.');
   slideIndex = 0;
@@ -195,7 +219,7 @@ async function renderCurrentSlide() {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(viewport.width * ratio);
     canvas.height = Math.round(viewport.height * ratio);
-    canvas.className = 'faithful-slide pdf-slide';
+    canvas.className = 'faithful-slide pdf-slide slide-enter';
     canvas.style.width = `${viewport.width}px`;
     canvas.style.height = `${viewport.height}px`;
     canvas.style.transform = `translate(${panX}px, ${panY}px)`;
@@ -217,11 +241,12 @@ async function renderCurrentSlide() {
   }
 
   if (!presentation) return;
+  const { renderSlideToSvg, slideText } = await getPptEngine();
   const slide = presentation.slides[slideIndex];
   stage.innerHTML = renderSlideToSvg(presentation, slide, { textMode: 'html', media: 'badge' });
   const svg = stage.querySelector('svg');
   if (svg) {
-    svg.classList.add('faithful-slide');
+    svg.classList.add('faithful-slide', 'slide-enter');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.dataset.baseViewBox = svg.getAttribute('viewBox') || `0 0 ${presentation.width} ${presentation.height}`;
     applyPptxZoom();
@@ -267,6 +292,7 @@ async function findSlideByText(query) {
   if (!queryTokens.length) return -1;
   const candidates = [];
   if (presentation) {
+    const { slideText } = await getPptEngine();
     for (let i = 0; i < presentation.slides.length; i++) {
       const text = slideText(presentation.slides[i]);
       candidates.push({ index: i, title: text.split(/\r?\n/).map(line => line.trim()).find(Boolean) || '', text });

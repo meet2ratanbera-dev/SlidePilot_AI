@@ -1,12 +1,13 @@
-import { VOICE_LANGUAGES } from '../utils/constants.js';
+import { SPEAKER_NOTE_STYLES, VOICE_LANGUAGES } from '../utils/constants.js';
 import { escapeHtml, formatDuration } from '../utils/helpers.js';
-import { PEN_COLORS, PEN_TOOLS, renderStrokesToCanvas } from '../modules/annotations.js';
+import { PEN_COLORS, PEN_TOOLS, renderStrokesToCanvas } from '../modules/annotation-renderer.js';
 import { renderSlideThumbnails } from './slide-thumbnails.js';
 
 export function createPresenterConsoleView(container, callbacks) {
   let overviewOpen = false;
   let thumbQuery = '';
   let lastDeck = null;
+  let bookmarks = [];
   let lastState = { current: 1, total: 1, title: '', notes: '', paused: false };
   let lastTimers = { totalElapsedSec: 0, slideElapsedSec: 0, timerPaused: false, targetMinutes: 0 };
   let lastLaser = { active: false, visible: false, size: 'md', x: 0.5, y: 0.5, pxSize: 16 };
@@ -15,6 +16,7 @@ export function createPresenterConsoleView(container, callbacks) {
   let lastVoice = { enabled: false, status: 'Voice controls ready.', language: 'en-IN', ttsEnabled: true };
 
   function renderScaffold(deckMeta) {
+    bookmarks = Array.isArray(deckMeta?.bookmarks) ? [...deckMeta.bookmarks] : [];
     container.innerHTML = `
       <section class="presenter-shell" aria-live="polite">
         <div class="presenter-topbar">
@@ -43,7 +45,10 @@ export function createPresenterConsoleView(container, callbacks) {
                 <span style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;">Current Slide</span>
                 <div id="pcCurrentTitle" style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Loading…</div>
               </div>
-              <span class="badge" id="pcCounterBadge" style="background:rgba(255,255,255,0.08);color:#fff;">Slide 1 / 1</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="btn btn-sm" id="pcBookmarkBtn" type="button" title="Bookmark slide (B)">☆ Bookmark</button>
+                <span class="badge" id="pcCounterBadge" style="background:rgba(255,255,255,0.08);color:#fff;">Slide 1 / 1</span>
+              </div>
             </div>
 
             <div class="preview-frame" id="pcPreviewFrame">
@@ -54,7 +59,10 @@ export function createPresenterConsoleView(container, callbacks) {
             </div>
 
             <div class="progress-bar-track"><div class="progress-bar-fill" id="pcProgressFill"></div></div>
-            <div id="pcScreenTip" style="font-size:11px;color:#94a3b8;">Projector window active. Speaker notes stay private here.</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div id="pcScreenTip" style="font-size:11px;color:#94a3b8;">Projector window active. Speaker notes stay private here.</div>
+              <div id="pcBookmarksBar" style="display:flex;gap:4px;flex-wrap:wrap;"></div>
+            </div>
           </div>
 
           <div class="presenter-right-col">
@@ -69,11 +77,16 @@ export function createPresenterConsoleView(container, callbacks) {
             </div>
 
             <div class="notes-panel">
-              <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+              <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">
                 <span style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:0.06em;">PRIVATE SPEAKER NOTES</span>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button class="btn btn-sm" id="pcGenNotesBtn" type="button">✦ Generate AI Notes</button>
-                  <button class="btn btn-sm" id="pcReadNotesBtn" type="button">🔊 Read</button>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                  <select class="select" id="pcNotesStyle" style="width:auto;padding:4px 8px;font-size:11px;" aria-label="Speaker note generation style">
+                    ${SPEAKER_NOTE_STYLES.map(s => `<option value="${s.id}">${escapeHtml(s.label)}</option>`).join('')}
+                  </select>
+                  <button class="btn btn-sm" id="pcGenNotesBtn" type="button">✦ Generate</button>
+                  <button class="btn btn-sm" id="pcReadNotesBtn" type="button" title="Read notes aloud">🔊</button>
+                  <button class="btn btn-sm" id="pcCopyNotesBtn" type="button" title="Copy notes">Copy</button>
+                  <button class="btn btn-sm" id="pcExportNotesBtn" type="button" title="Export all speaker notes as .txt">Export .txt</button>
                   <button class="btn btn-primary btn-sm" id="pcSaveNotesBtn" type="button">Save</button>
                 </div>
               </div>
@@ -134,6 +147,29 @@ export function createPresenterConsoleView(container, callbacks) {
     `;
 
     bindEvents();
+    renderBookmarksBar();
+  }
+
+  function renderBookmarksBar() {
+    const bar = container.querySelector('#pcBookmarksBar');
+    const btn = container.querySelector('#pcBookmarkBtn');
+    if (btn) {
+      const isMarked = bookmarks.includes(lastState.current);
+      btn.textContent = isMarked ? '★ Bookmarked' : '☆ Bookmark';
+      btn.classList.toggle('btn-primary', isMarked);
+    }
+    if (!bar) return;
+    if (!bookmarks.length) {
+      bar.innerHTML = '';
+      return;
+    }
+    bar.innerHTML = `
+      <span style="font-size:11px;color:#94a3b8;">Bookmarks:</span>
+      ${bookmarks.map(n => `<button class="btn btn-sm" type="button" data-bm-slide="${n}" style="padding:2px 7px;font-size:11px;">#${n}</button>`).join('')}
+    `;
+    bar.querySelectorAll('[data-bm-slide]').forEach(el => {
+      el.addEventListener('click', () => callbacks.onGoToSlide?.(Number(el.dataset.bmSlide)));
+    });
   }
 
   function bindEvents() {
@@ -154,6 +190,13 @@ export function createPresenterConsoleView(container, callbacks) {
     container.querySelector('#pcPenBtn').addEventListener('click', () => callbacks.onTogglePen?.());
     container.querySelector('#pcSpotlightBtn').addEventListener('click', () => callbacks.onToggleSpotlight?.());
     container.querySelector('#pcPauseBtn').addEventListener('click', () => callbacks.onTogglePause?.());
+    container.querySelector('#pcBookmarkBtn').addEventListener('click', async () => {
+      const updated = await callbacks.onToggleBookmark?.(lastState.current);
+      if (Array.isArray(updated)) {
+        bookmarks = updated;
+        renderBookmarksBar();
+      }
+    });
     container.querySelector('#pcOverviewBtn').addEventListener('click', () => {
       overviewOpen = !overviewOpen;
       container.querySelector('#pcOverviewBtn').classList.toggle('btn-primary', overviewOpen);
@@ -162,14 +205,21 @@ export function createPresenterConsoleView(container, callbacks) {
     });
 
     const notesInput = container.querySelector('#pcNotesInput');
+    const styleSelect = container.querySelector('#pcNotesStyle');
     container.querySelector('#pcSaveNotesBtn').addEventListener('click', () => {
       callbacks.onSaveNotes?.(lastState.current, notesInput.value);
     });
     container.querySelector('#pcGenNotesBtn').addEventListener('click', () => {
-      callbacks.onGenerateNotes?.(lastState.current);
+      callbacks.onGenerateNotes?.(lastState.current, styleSelect?.value || 'short');
     });
     container.querySelector('#pcReadNotesBtn').addEventListener('click', () => {
       callbacks.onReadNotes?.(notesInput.value);
+    });
+    container.querySelector('#pcCopyNotesBtn').addEventListener('click', () => {
+      callbacks.onCopyNotes?.(notesInput.value);
+    });
+    container.querySelector('#pcExportNotesBtn').addEventListener('click', () => {
+      callbacks.onExportNotes?.();
     });
 
     container.querySelectorAll('[data-pc-ai]').forEach(btn => {
@@ -180,7 +230,6 @@ export function createPresenterConsoleView(container, callbacks) {
     container.querySelector('#pcVoiceLang').addEventListener('change', e => callbacks.onVoiceLangChange?.(e.target.value));
     container.querySelector('#pcTtsToggle').addEventListener('change', e => callbacks.onVoiceTtsChange?.(e.target.checked));
 
-    // Interactive surface on Current Slide Preview for Laser / Pen / Spotlight
     const frame = container.querySelector('#pcPreviewFrame');
     let pointerDown = false;
     const toNorm = event => {
@@ -247,7 +296,6 @@ export function createPresenterConsoleView(container, callbacks) {
     const subbar = container.querySelector('#pcToolSubbar');
     if (!subbar) return;
     const parts = [];
-
     if (lastLaser.active) {
       parts.push(`
         <span style="font-size:12px;font-weight:600;">Laser Size:</span>
@@ -300,6 +348,10 @@ export function createPresenterConsoleView(container, callbacks) {
       this.updateSlideState(lastState);
       refreshOverview();
     },
+    setBookmarks(nextBookmarks = []) {
+      bookmarks = Array.isArray(nextBookmarks) ? [...nextBookmarks] : [];
+      renderBookmarksBar();
+    },
     updateSlideState(state, customNotesMap = null) {
       lastState = { ...lastState, ...state };
       const titleEl = container.querySelector('#pcCurrentTitle');
@@ -337,6 +389,7 @@ export function createPresenterConsoleView(container, callbacks) {
         pauseBtn.textContent = lastState.paused ? '▶ Resume' : 'Ⅱ Pause';
         pauseBtn.classList.toggle('btn-primary', Boolean(lastState.paused));
       }
+      renderBookmarksBar();
       refreshOverview();
     },
     updateTimers(timers) {

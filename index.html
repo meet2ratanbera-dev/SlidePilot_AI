@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#070b18" />
-    <title>SlidePilot AI — AI-Powered Presentation Assistant</title>
+    <title>SlidePilot AI v3.0 — AI-Powered Presentation Assistant</title>
     <link rel="icon" type="image/svg+xml" href="slidepilotai-logo.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,7 +46,7 @@
             <div class="welcome-points">
               <span><i></i> Gemini AI Copilot</span>
               <span><i></i> Voice &amp; Laser Control</span>
-              <span><i></i> Supabase Cloud Sync</span>
+              <span><i></i> Local-first Privacy</span>
             </div>
           </div>
 
@@ -78,7 +78,7 @@
         </div>
 
         <footer class="welcome-footer">
-          SLIDEPILOT AI • SUPABASE AUTH &amp; CLOUD STORAGE • GEMINI AI COPILOT
+          SLIDEPILOT AI v3.0 • LOCAL-FIRST BY DEFAULT • OPTIONAL SUPABASE CLOUD SYNC
         </footer>
 
         <!-- Auth Modal -->
@@ -91,7 +91,7 @@
               </div>
               <button class="btn btn-ghost btn-icon" id="closeLogin" type="button" aria-label="Close login">×</button>
             </div>
-            <p id="loginSubtitle" style="margin:0 0 16px;color:var(--muted);font-size:13px;">Sign in with your Supabase account to access your presentations, notes, and analytics.</p>
+            <p id="loginSubtitle" style="margin:0 0 16px;color:var(--muted);font-size:13px;">Sign in locally on this computer or connect via Supabase Cloud.</p>
             <button class="btn" id="googleSignIn" type="button" style="width:100%;">
               <strong>G</strong> Continue with Google
             </button>
@@ -129,7 +129,7 @@
               <input id="globalSearchInput" type="search" placeholder="Search presentations…" aria-label="Search presentations" />
             </label>
             <div class="top-actions">
-              <span class="mode-pill" id="topModePill"><i></i> <span id="topModeText">Supabase Cloud</span></span>
+              <span class="mode-pill" id="topModePill"><i></i> <span id="topModeText">Local Mode</span></span>
               <div class="theme-switch" role="group" aria-label="Color theme">
                 <button id="setLightTheme" type="button" aria-label="Light theme">☼</button>
                 <button id="setDarkTheme" type="button" aria-label="Dark theme">☾</button>
@@ -141,11 +141,12 @@
             <!-- Persistent Presenter Console mount (visible while presenting or when deck selected) -->
             <div id="presenterConsoleMount" class="hidden"></div>
 
-            <!-- 8 Modular Navigation Views -->
+            <!-- 9 Modular Navigation Views -->
             <section class="page-view active" id="dashboardPage"></section>
             <section class="page-view" id="presentationsPage"></section>
             <section class="page-view" id="recentPage"></section>
             <section class="page-view" id="aiPage"></section>
+            <section class="page-view" id="rehearsalPage"></section>
             <section class="page-view" id="analyticsPage"></section>
             <section class="page-view" id="voicePage"></section>
             <section class="page-view" id="settingsPage"></section>

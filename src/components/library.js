@@ -33,7 +33,7 @@ export function renderLibraryView(container, {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <div>
             <h3 style="margin:0;font-size:15px;">Upload a presentation</h3>
-            <small style="color:var(--muted);">Stored securely in Supabase Storage with PostgreSQL metadata &amp; RLS.</small>
+            <small style="color:var(--muted);">Stored locally in IndexedDB with UUID tracking (and synced if Cloud Mode is enabled).</small>
           </div>
           <select class="select" id="uploadCategorySelect" style="width:auto;" aria-label="Category for uploaded file">
             ${PRESENTATION_CATEGORIES.map(cat => `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`).join('')}
@@ -80,7 +80,7 @@ export function renderLibraryView(container, {
             <div class="deck-row ${deck.id === activeDeckId ? 'is-selected' : ''}" style="${deck.id === activeDeckId ? 'border-color:var(--primary);' : ''}">
               <span class="deck-type-badge ${deck.fileType === 'pdf' ? 'pdf' : ''}">${escapeHtml((deck.fileType || 'pptx').toUpperCase())}</span>
               <div class="deck-info" style="cursor:pointer;" data-select-deck="${escapeHtml(deck.id)}">
-                <strong>${escapeHtml(deck.name)} ${deck.storagePath ? '<span class="badge badge-success" style="font-size:10px;padding:1px 6px;">Cloud</span>' : ''}</strong>
+                <strong>${escapeHtml(deck.name)} ${deck.storageLocation === 'synced' ? '<span class="badge badge-success" style="font-size:10px;padding:1px 6px;">Synced</span>' : ''}</strong>
                 <div class="deck-meta">
                   <span>${escapeHtml(deck.category || 'General')}</span>
                   <span>•</span>

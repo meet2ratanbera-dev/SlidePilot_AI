@@ -1,8 +1,9 @@
 export class BaseAIProvider {
-  constructor({ id, name, model }) {
+  constructor({ id, name, model, supportsVision = false }) {
     this.id = id;
     this.name = name;
     this.model = model;
+    this.supportsVision = Boolean(supportsVision);
   }
 
   isConfigured() {

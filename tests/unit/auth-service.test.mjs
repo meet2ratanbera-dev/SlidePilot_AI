@@ -1,131 +1,110 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAuthService } from '../../src/services/auth-service.js';
-import { requireSupabaseClient, setSupabaseClientOverride } from '../../src/services/supabase-client.js';
 
-function createMockSupabaseAuthClient() {
-  const users = new Map();
-  const profiles = new Map();
-  let activeUser = null;
-
-  return {
-    profiles,
-    auth: {
-      async getUser() {
-        return { data: { user: activeUser }, error: null };
-      },
-      async signUp({ email, password, options }) {
-        const cleanEmail = email.toLowerCase();
-        if (users.has(cleanEmail)) {
-          return { data: { user: null, session: null }, error: new Error('User already registered') };
-        }
-        const user = {
-          id: `uuid-${users.size + 1}`,
-          email: cleanEmail,
-          password,
-          user_metadata: options?.data || {},
-        };
-        users.set(cleanEmail, user);
-        const autoConfirm = options?.data?.full_name !== 'Confirm Pending';
-        if (autoConfirm) {
-          activeUser = user;
-        }
-        return {
-          data: {
-            user,
-            session: autoConfirm ? { access_token: 'tok', user } : null,
-          },
-          error: null,
-        };
-      },
-      async signInWithPassword({ email, password }) {
-        const existing = users.get(email.toLowerCase());
-        if (!existing || existing.password !== password) {
-          return { data: { user: null, session: null }, error: new Error('Invalid login credentials') };
-        }
-        activeUser = existing;
-        return { data: { user: existing, session: { access_token: 'tok', user: existing } }, error: null };
-      },
-      async signOut() {
-        activeUser = null;
-        return { error: null };
-      },
-      onAuthStateChange() {
-        return { data: { subscription: { unsubscribe() {} } } };
-      },
-    },
-    from(table) {
-      return {
-        upsert(row) {
-          if (table === 'profiles') profiles.set(row.id, row);
-          return Promise.resolve({ data: row, error: null });
-        },
-      };
-    },
+function installBrowserMocks() {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, val) => store.set(key, String(val)),
+    removeItem: key => store.delete(key),
+    clear: () => store.clear(),
   };
 }
 
-test('authService rejects when Supabase backend is not configured (no local fallback)', async () => {
-  setSupabaseClientOverride(null);
-  const unconfiguredAuth = createAuthService(requireSupabaseClient, () => false);
+test('authService enforces mandatory local login/signup with no default or guest account', async () => {
+  installBrowserMocks();
+  const localOnlyAuth = createAuthService({ isCloudConfigured: () => false });
 
-  assert.equal(unconfiguredAuth.isConfigured(), false);
-  assert.equal(await unconfiguredAuth.getCurrentUser(), null);
-  await assert.rejects(
-    () => unconfiguredAuth.signUp({ name: 'Test User', email: 'user@example.com', password: 'password123' }),
-    /Supabase backend is required/
-  );
-  await assert.rejects(
-    () => unconfiguredAuth.signIn({ email: 'user@example.com', password: 'password123' }),
-    /Supabase backend is required/
-  );
-});
+  assert.equal(await localOnlyAuth.getCurrentUser(), null);
+  assert.equal(localOnlyAuth.hasAnyLocalAccount(), false);
 
-test('authService enforces mandatory Supabase Auth with no default or guest account', async () => {
-  const mockClient = createMockSupabaseAuthClient();
-  const auth = createAuthService(() => mockClient, () => true);
-
-  assert.equal(await auth.getCurrentUser(), null);
-
-  // Sign up establishes Supabase session and syncs profile
-  const created = await auth.signUp({
+  const created = await localOnlyAuth.signUpLocal({
     name: 'Test User',
     email: 'user@example.com',
     password: 'password123',
   });
-  assert.equal(created.needsEmailConfirmation, false);
-  assert.equal(created.user?.name, 'Test User');
-  assert.equal(created.user?.mode, 'supabase');
-  assert.equal(mockClient.profiles.get(created.user.id)?.full_name, 'Test User');
+  assert.equal(created.name, 'Test User');
+  assert.equal(created.email, 'user@example.com');
+  assert.equal(created.mode, 'local');
+  assert.equal(localOnlyAuth.hasAnyLocalAccount(), true);
 
-  const active = await auth.getCurrentUser();
+  const active = await localOnlyAuth.getCurrentUser();
   assert.equal(active?.email, 'user@example.com');
 
-  // Sign out returns session to null
-  await auth.signOut();
-  assert.equal(await auth.getCurrentUser(), null);
+  await localOnlyAuth.signOut();
+  assert.equal(await localOnlyAuth.getCurrentUser(), null);
 
-  // Wrong password fails
   await assert.rejects(
-    () => auth.signIn({ email: 'user@example.com', password: 'wrongpassword' }),
-    /Invalid login credentials/
+    () => localOnlyAuth.signInLocal({ email: 'user@example.com', password: 'wrongpassword' }),
+    /Incorrect password/
   );
 
-  // Valid login restores Supabase session
-  const signedIn = await auth.signIn({
+  const signedIn = await localOnlyAuth.signInLocal({
     email: 'user@example.com',
     password: 'password123',
   });
   assert.equal(signedIn.name, 'Test User');
-  assert.equal((await auth.getCurrentUser())?.email, 'user@example.com');
+  assert.equal((await localOnlyAuth.getCurrentUser())?.email, 'user@example.com');
+});
 
-  // Email confirmation flow surfaces needsEmailConfirmation instead of throwing
-  await auth.signOut();
-  const pending = await auth.signUp({
-    name: 'Confirm Pending',
-    email: 'pending@example.com',
+test('authService supports optional Supabase Cloud Auth, email confirmation, and access tokens', async () => {
+  installBrowserMocks();
+  let cloudUser = null;
+  let cloudToken = null;
+  const mockSupabase = {
+    auth: {
+      async getUser() {
+        return { data: { user: cloudUser }, error: null };
+      },
+      async getSession() {
+        return { data: { session: cloudToken ? { access_token: cloudToken } : null } };
+      },
+      async signUp({ email, options }) {
+        return {
+          data: {
+            user: { id: 'supa-1', email, user_metadata: options?.data || {} },
+            session: null,
+          },
+          error: null,
+        };
+      },
+      async signInWithPassword({ email }) {
+        cloudUser = { id: 'supa-1', email, user_metadata: { full_name: 'Cloud User' } };
+        cloudToken = 'header.payload.signature';
+        return { data: { user: cloudUser, session: { access_token: cloudToken } }, error: null };
+      },
+      async signOut() {
+        cloudUser = null;
+        cloudToken = null;
+        return { error: null };
+      },
+    },
+    from() {
+      return { upsert: async () => ({ error: null }) };
+    },
+  };
+
+  const cloudAuth = createAuthService({
+    getSupabase: () => mockSupabase,
+    isCloudConfigured: () => true,
+  });
+
+  const signUpRes = await cloudAuth.signUpCloud({
+    name: 'Cloud User',
+    email: 'cloud@example.com',
     password: 'password123',
   });
-  assert.equal(pending.needsEmailConfirmation, true);
-  assert.equal(await auth.getCurrentUser(), null);
+  assert.equal(signUpRes.needsEmailConfirmation, true);
+
+  const signedIn = await cloudAuth.signInCloud({
+    email: 'cloud@example.com',
+    password: 'password123',
+  });
+  assert.equal(signedIn.mode, 'cloud');
+  assert.equal(await cloudAuth.getAccessToken(), 'header.payload.signature');
+  assert.equal((await cloudAuth.getCurrentUser())?.id, 'supa-1');
+
+  await cloudAuth.signOut();
+  assert.equal(await cloudAuth.getCurrentUser(), null);
 });

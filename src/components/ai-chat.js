@@ -7,37 +7,60 @@ export function renderAiChatView(container, {
   extractedDeck = null,
   currentSlide = 1,
   messages = [],
-  aiStatus = { configured: false, activeModel: 'gemini-4-hydrogen' },
+  aiStatus = { configured: false, activeProvider: 'ollama', activeModel: 'llama3.2', providers: [] },
+  selectedProvider = 'auto',
   isSending = false,
+  lastError = '',
   onSelectDeck,
   onChangeSlide,
+  onSelectProvider,
   onSendPrompt,
+  onRegenerateLast,
   onClearChat,
   onCopyText,
 }) {
   const totalSlides = extractedDeck?.totalSlides || activeDeckMeta?.slideCount || 1;
   const currentSlideObj = extractedDeck?.slides?.[currentSlide - 1];
+  const providers = aiStatus.providers || [];
+  const lastAssistantIdx = [...messages].reverse().findIndex(m => m.role === 'assistant' && !m.streaming);
+  const lastAssistantId = lastAssistantIdx >= 0 ? messages[messages.length - 1 - lastAssistantIdx]?.id : null;
 
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h2>AI Presentation Copilot</h2>
-        <p>Context-aware slide explanations, diagram analysis, summaries, and audience Q&amp;A.</p>
+        <p>Free-first slide intelligence with BM25 retrieval, multimodal diagram checks, and local extractive fallback.</p>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span class="badge ${aiStatus.configured ? 'badge-success' : 'badge-warning'}">
-          ${aiStatus.configured ? `● ${escapeHtml(aiStatus.activeProvider || 'gemini')} · ${escapeHtml(aiStatus.activeModel || 'gemini-4-hydrogen')}` : '⚠ API Key Not Configured'}
+        <select class="select" id="aiProviderSelect" style="width:auto;padding:6px 10px;" aria-label="Preferred AI provider">
+          <option value="auto" ${selectedProvider === 'auto' ? 'selected' : ''}>Auto Fallback (Ollama → Gemini → Groq → OpenRouter)</option>
+          ${providers.map(p => `
+            <option value="${escapeHtml(p.id)}" ${selectedProvider === p.id ? 'selected' : ''}>
+              ${escapeHtml(p.name)} (${escapeHtml(p.model)}) ${p.configured ? '● Ready' : '○ Unconfigured'}
+            </option>
+          `).join('')}
+        </select>
+        <span class="badge ${aiStatus.configured ? 'badge-success' : 'badge-accent'}">
+          ${aiStatus.configured
+            ? `● ${escapeHtml(aiStatus.activeProvider)} · ${escapeHtml(aiStatus.activeModel)}`
+            : 'Local Extractive Fallback'}
         </span>
-        <button class="btn btn-sm" id="aiClearBtn" type="button" ${!messages.length ? 'disabled' : ''}>Clear chat</button>
+        <button class="btn btn-sm" id="aiClearBtn" type="button" ${!messages.length || isSending ? 'disabled' : ''}>Clear chat</button>
       </div>
     </div>
 
     ${!aiStatus.configured ? `
       <div class="card" style="margin-bottom:16px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);">
-        <strong>No AI provider configured yet</strong>
+        <strong>Running with Local Extractive Fallback</strong>
         <p style="margin:6px 0 0;font-size:12px;color:var(--text-secondary);">
-          Add a free <code>GEMINI_API_KEY</code> (Google AI Studio), <code>OPENROUTER_API_KEY</code> (<code>openrouter/free</code>), or enable local free <code>OLLAMA_ENABLED=true</code> in <code>.env</code> and run <code>npm run dev</code>. Keys stay strictly on the Node backend.
+          No live AI model is active yet. Enable local free <strong>Ollama</strong> (<code>OLLAMA_ENABLED=true</code>) or add a free <code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code>, or <code>OPENROUTER_API_KEY</code> in <code>.env</code>. You can still use BM25 slide search &amp; extractive summaries offline.
         </p>
+      </div>
+    ` : ''}
+
+    ${lastError ? `
+      <div class="card" style="margin-bottom:16px;border-color:rgba(244,63,94,0.45);background:rgba(244,63,94,0.08);">
+        <strong>AI Copilot Notice:</strong> <span style="font-size:12.5px;">${escapeHtml(lastError)}</span>
       </div>
     ` : ''}
 
@@ -66,31 +89,36 @@ export function renderAiChatView(container, {
           `).join('')}
         </div>
 
-        <div class="ai-messages" id="aiMessagesList">
+        <div class="ai-messages" id="aiMessagesList" aria-live="polite">
           ${messages.length ? messages.map(msg => `
             <div class="ai-msg ${msg.role === 'user' ? 'user' : 'assistant'}">
               <div class="ai-avatar">${msg.role === 'user' ? 'You' : 'AI'}</div>
               <div class="ai-bubble">
                 ${msg.role === 'user'
                   ? `<p style="margin:0;">${escapeHtml(msg.content)}</p>`
-                  : `<div class="ai-markdown">${renderSafeMarkdown(msg.content)}${msg.streaming ? '<span class="typing-cursor">▍</span>' : ''}</div>`
+                  : `<div class="ai-markdown">${renderSafeMarkdown(msg.content || (msg.streaming ? 'Thinking…' : ''))}${msg.streaming ? '<span class="typing-cursor">▍</span>' : ''}</div>`
                 }
                 <div class="ai-bubble-meta">
-                  <span>Slide #${msg.slideNumber || 1}</span>
-                  ${msg.role === 'assistant' && !msg.streaming ? `<button class="btn btn-ghost btn-sm" type="button" data-copy-msg="${escapeHtml(msg.id)}" style="padding:2px 7px;font-size:11px;">Copy</button>` : ''}
+                  <span>Slide #${msg.slideNumber || 1}${msg.provider ? ` · ${escapeHtml(msg.provider)}` : ''}${msg.visionUsed ? ' · Vision' : ''}</span>
+                  ${msg.role === 'assistant' && !msg.streaming ? `
+                    <span style="display:inline-flex;gap:6px;">
+                      ${msg.id === lastAssistantId ? `<button class="btn btn-ghost btn-sm" type="button" id="aiRegenerateBtn" style="padding:2px 7px;font-size:11px;" ${isSending ? 'disabled' : ''}>↻ Regenerate</button>` : ''}
+                      <button class="btn btn-ghost btn-sm" type="button" data-copy-msg="${escapeHtml(msg.id)}" style="padding:2px 7px;font-size:11px;">Copy</button>
+                    </span>
+                  ` : ''}
                 </div>
               </div>
             </div>
           `).join('') : `
             <div class="empty-block" style="margin:auto;">
               <strong>Ask anything about your presentation</strong>
-              <span>Use a quick action above or type a question below. SlidePilot grounds answers in your slide text and speaker notes.</span>
+              <span>Use any of the 11 quick actions above or type a question below. Answers stay grounded in your slide text and speaker notes.</span>
             </div>
           `}
         </div>
 
         <form class="ai-composer" id="aiChatForm">
-          <textarea class="textarea" id="aiPromptInput" rows="2" placeholder="${activeDeckMeta ? 'Ask AI to explain a slide, summarize the deck, find a topic, or prepare Q&A…' : 'Upload or select a presentation first…'}" ${!activeDeckMeta || isSending ? 'disabled' : ''}></textarea>
+          <textarea class="textarea" id="aiPromptInput" rows="2" placeholder="${activeDeckMeta ? 'Ask AI to explain a slide, simplify technical terms, find concepts, or generate Q&A…' : 'Upload or select a presentation first…'}" ${!activeDeckMeta || isSending ? 'disabled' : ''}></textarea>
           <button class="btn btn-primary" type="submit" ${!activeDeckMeta || isSending ? 'disabled' : ''}>${isSending ? 'Thinking…' : 'Send →'}</button>
         </form>
       </section>
@@ -114,6 +142,7 @@ export function renderAiChatView(container, {
   const msgBox = container.querySelector('#aiMessagesList');
   if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
 
+  container.querySelector('#aiProviderSelect')?.addEventListener('change', e => onSelectProvider?.(e.target.value));
   container.querySelector('#aiDeckSelect')?.addEventListener('change', e => {
     if (e.target.value) onSelectDeck?.(e.target.value);
   });
@@ -121,6 +150,7 @@ export function renderAiChatView(container, {
     onChangeSlide?.(Math.max(1, Math.min(totalSlides, Number(e.target.value) || 1)));
   });
   container.querySelector('#aiClearBtn')?.addEventListener('click', () => onClearChat?.());
+  container.querySelector('#aiRegenerateBtn')?.addEventListener('click', () => onRegenerateLast?.());
 
   container.querySelectorAll('[data-ai-action]').forEach(btn => {
     btn.addEventListener('click', () => {

@@ -54,5 +54,10 @@ test('interpretPresentationCommand handles AI copilot and multilingual cues', ()
   });
   assert.deepEqual(interpretPresentationCommand('अगला')?.action, { type: 'SLIDEPILOT_NAV', delta: 1 });
   assert.deepEqual(interpretPresentationCommand('পরের')?.action, { type: 'SLIDEPILOT_NAV', delta: 1 });
+  assert.deepEqual(interpretPresentationCommand('Activate laser pointer')?.action, { type: 'SLIDEPILOT_TOGGLE_LASER' });
+  assert.deepEqual(interpretPresentationCommand('Activate digital pen')?.action, { type: 'SLIDEPILOT_TOGGLE_PEN' });
+  assert.deepEqual(interpretPresentationCommand('Clear annotations')?.action, { type: 'SLIDEPILOT_CLEAR_ANNOTATIONS' });
+  assert.deepEqual(interpretPresentationCommand('Activate spotlight')?.action, { type: 'SLIDEPILOT_TOGGLE_SPOTLIGHT' });
+  assert.deepEqual(interpretPresentationCommand('Generate speaker notes')?.action, { type: 'SLIDEPILOT_GENERATE_NOTES' });
   assert.equal(interpretPresentationCommand('Our quarterly revenue grew twenty percent this year'), null);
 });

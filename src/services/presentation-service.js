@@ -1,19 +1,39 @@
-import { parse, renderSlideToSvg, slideText } from '@web-ppt/core';
-import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { getFileExtension } from '../utils/helpers.js';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+let pdfJsPromise = null;
+let webPptPromise = null;
+
+export async function loadPdfJs() {
+  if (!pdfJsPromise) {
+    pdfJsPromise = Promise.all([
+      import('pdfjs-dist/build/pdf.mjs'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]).then(([pdfjsLib, workerMod]) => {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+      return pdfjsLib;
+    });
+  }
+  return pdfJsPromise;
+}
+
+export async function loadWebPpt() {
+  if (!webPptPromise) {
+    webPptPromise = import('@web-ppt/core');
+  }
+  return webPptPromise;
+}
 
 /**
  * Extracts slide text, titles, speaker notes, and lightweight thumbnails
  * directly in the browser without modifying the source file.
+ * Heavy engines (@web-ppt/core and pdfjs-dist) are lazy-loaded only when needed.
  */
 export async function extractPresentationDeck(file) {
   const ext = getFileExtension(file.name);
   const buffer = await file.arrayBuffer();
 
   if (ext === 'pdf') {
+    const pdfjsLib = await loadPdfJs();
     const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
     const slides = [];
     for (let i = 1; i <= pdf.numPages; i++) {
@@ -39,6 +59,7 @@ export async function extractPresentationDeck(file) {
     };
   }
 
+  const { parse, renderSlideToSvg, slideText } = await loadWebPpt();
   const pres = await parse(buffer);
   const slides = [];
   for (let i = 0; i < pres.slides.length; i++) {

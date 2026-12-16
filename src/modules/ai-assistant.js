@@ -1,6 +1,7 @@
 import { createId, retrieveRelevantSlides } from '../utils/helpers.js';
 import { aiService } from '../services/ai-service.js';
 import { databaseService } from '../services/database-service.js';
+import { storageService } from '../services/storage-service.js';
 
 export function createAiAssistant() {
   async function loadMessages(presentationId, ownerId) {
@@ -11,6 +12,7 @@ export function createAiAssistant() {
   async function clearMessages(presentationId, ownerId) {
     if (!presentationId || !ownerId) return;
     await databaseService.clearChatHistory(presentationId, ownerId);
+    storageService.syncChatHistoryToCloud(presentationId, []).catch(() => {});
   }
 
   function buildContext({ deckMeta, extractedDeck, currentSlideNumber = 1, customNotesMap = {}, query = '', mode = 'chat' }) {
@@ -20,8 +22,7 @@ export function createAiAssistant() {
     const currentSlideNotes = customNotesMap[currentSlideNumber] ?? currentSlide?.notes ?? '';
 
     let relevantSlides = [];
-    if (mode === 'deck_summary' || mode === 'questions') {
-      // Compact summary context across deck (cap at 18 slides cleanly)
+    if (mode === 'deck_summary' || mode === 'questions' || mode === 'answers') {
       relevantSlides = slides.slice(0, 18).map(s => ({
         slideNumber: s.slideNumber,
         title: s.title,
@@ -94,6 +95,8 @@ export function createAiAssistant() {
     mode = 'chat',
     history = [],
     includeVisual = false,
+    providerOverride = null,
+    replaceLastAssistant = false,
     onStreamUpdate,
   }) {
     const context = buildContext({ deckMeta, extractedDeck, currentSlideNumber, customNotesMap, query: prompt, mode });
@@ -103,41 +106,58 @@ export function createAiAssistant() {
       snapshot = await captureSlideSnapshot(currentSlideData);
     }
 
-    const userMsg = {
-      id: createId(),
-      role: 'user',
-      content: prompt,
-      slideNumber: currentSlideNumber,
-      createdAt: new Date().toISOString(),
-    };
+    let nextHistory = [...history];
+    if (replaceLastAssistant && nextHistory.length >= 2 && nextHistory[nextHistory.length - 1].role === 'assistant') {
+      nextHistory = nextHistory.slice(0, -1);
+    } else {
+      const userMsg = {
+        id: createId(),
+        role: 'user',
+        content: prompt,
+        mode,
+        slideNumber: currentSlideNumber,
+        createdAt: new Date().toISOString(),
+      };
+      nextHistory = [...nextHistory, userMsg];
+    }
+
     const assistantMsg = {
       id: createId(),
       role: 'assistant',
       content: '',
+      mode,
       slideNumber: currentSlideNumber,
       createdAt: new Date().toISOString(),
+      provider: null,
+      model: null,
+      visionUsed: false,
     };
 
-    const nextHistory = [...history, userMsg];
     onStreamUpdate?.([...nextHistory, { ...assistantMsg, streaming: true }]);
 
-    const fullReply = await aiService.streamChat({
+    const reply = await aiService.streamChat({
       message: prompt,
       mode,
       context,
-      history: history.slice(-6),
+      history: nextHistory.slice(-7, -1),
       imageBase64: snapshot?.imageBase64,
       imageMimeType: snapshot?.imageMimeType,
+      providerOverride,
       onDelta: partial => {
         assistantMsg.content = partial;
         onStreamUpdate?.([...nextHistory, { ...assistantMsg, streaming: true }]);
       },
     });
 
-    assistantMsg.content = fullReply || 'No response was returned.';
+    assistantMsg.content = reply?.text || 'No response was returned.';
+    assistantMsg.provider = reply?.provider || null;
+    assistantMsg.model = reply?.model || null;
+    assistantMsg.visionUsed = Boolean(reply?.visionUsed);
+
     const finalMessages = [...nextHistory, assistantMsg];
     if (presentationId && ownerId) {
       await databaseService.saveChatHistory(presentationId, finalMessages, ownerId);
+      storageService.syncChatHistoryToCloud(presentationId, finalMessages).catch(() => {});
     }
     onStreamUpdate?.(finalMessages);
     return finalMessages;
