@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SlidePilot AI — Projector Display</title>
+    <link rel="icon" type="image/svg+xml" href="slidepilotai-logo.svg" />
+    <link rel="stylesheet" href="src/styles/present.css" />
+  </head>
+  <body>
+    <header class="present-toolbar">
+      <div class="file-title">
+        <img src="slidepilotai-logo.svg" alt="SlidePilot AI" class="brand-logo" />
+        <span id="title">SlidePilot AI</span>
+      </div>
+      <div class="toolbar-actions">
+        <span class="display-hint">Move this window to the projector screen</span>
+        <button id="fullscreen" title="Full screen (F)" type="button">⛶</button>
+        <button id="close" title="Close presentation" type="button">×</button>
+      </div>
+    </header>
+
+    <main id="stage">
+      <div class="empty">
+        <img src="slidepilotai-logo.svg" alt="" class="empty-logo-img" />
+        <h1>Projector display ready</h1>
+        <p>Select a PowerPoint or PDF from the SlidePilot dashboard to present it here.</p>
+      </div>
+    </main>
+
+    <div class="projector-overlays" id="projectorOverlays" aria-hidden="true">
+      <canvas id="annotationLayer" width="1920" height="1080"></canvas>
+      <div class="spotlight-layer hidden" id="spotlightLayer"></div>
+      <div class="laser-dot hidden" id="laserDot"></div>
+    </div>
+
+    <div class="paused-overlay hidden" id="pausedOverlay">
+      <span>Ⅱ</span>
+      <strong>Presentation paused</strong>
+    </div>
+
+    <nav class="slide-controls hidden" id="slideControls" aria-label="Slide navigation">
+      <button id="previous" aria-label="Previous slide" type="button">←</button>
+      <span id="pageCount">1 / 1</span>
+      <button id="next" aria-label="Next slide" type="button">→</button>
+    </nav>
+
+    <div class="loading hidden" id="loading">Opening presentation…</div>
+    <script type="module" src="src/present-main.js"></script>
+  </body>
+</html>

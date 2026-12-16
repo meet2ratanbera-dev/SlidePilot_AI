@@ -1,0 +1,92 @@
+/* SlidePilot AI Design System Tokens
+ * Inspired by Linear, Raycast & Notion — dark navy primary with subtle purple/blue gradients & light mode support.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Typography */
+  --font-sans: 'Inter', 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Manrope', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Core Surfaces (Dark Navy) */
+  --bg: #070b18;
+  --bg-elevated: #0c1226;
+  --surface: rgba(15, 23, 45, 0.78);
+  --surface-solid: #0f172d;
+  --surface-2: rgba(23, 33, 62, 0.75);
+  --surface-hover: rgba(33, 47, 88, 0.65);
+
+  /* Borders & Hairlines */
+  --border: rgba(124, 145, 206, 0.16);
+  --border-strong: rgba(139, 128, 255, 0.34);
+
+  /* Text */
+  --text: #f3f6ff;
+  --text-secondary: #c0cbe6;
+  --muted: #8b99ba;
+
+  /* Brand & Accents */
+  --primary: #7c6bff;
+  --primary-strong: #6652ff;
+  --blue: #4f9cff;
+  --purple: #a55eff;
+  --teal: #34d399;
+  --amber: #f59e0b;
+  --danger: #f43f5e;
+  --gradient-brand: linear-gradient(120deg, #538dff 0%, #7c5cff 55%, #b44eff 100%);
+  --gradient-soft: linear-gradient(135deg, rgba(83, 141, 255, 0.14), rgba(165, 94, 255, 0.14));
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  /* Shadows & Blur */
+  --shadow-sm: 0 4px 14px rgba(3, 7, 18, 0.28);
+  --shadow-md: 0 14px 38px rgba(2, 6, 20, 0.48);
+  --shadow-lg: 0 28px 80px rgba(2, 5, 16, 0.68);
+  --shadow-glow: 0 8px 30px rgba(124, 107, 255, 0.28);
+  --glass-blur: blur(18px);
+
+  /* Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 150ms var(--ease-out);
+  --transition-med: 240ms var(--ease-out);
+}
+
+body.light {
+  color-scheme: light;
+  --bg: #f4f6fb;
+  --bg-elevated: #ffffff;
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-solid: #ffffff;
+  --surface-2: rgba(238, 242, 251, 0.86);
+  --surface-hover: rgba(227, 233, 248, 0.88);
+  --border: rgba(35, 52, 94, 0.12);
+  --border-strong: rgba(98, 72, 255, 0.3);
+  --text: #11182c;
+  --text-secondary: #33415f;
+  --muted: #5c6b8a;
+  --primary: #5e48ff;
+  --primary-strong: #4a34ee;
+  --teal: #059669;
+  --amber: #d97706;
+  --danger: #e11d48;
+  --shadow-sm: 0 3px 12px rgba(20, 32, 68, 0.06);
+  --shadow-md: 0 12px 32px rgba(22, 35, 74, 0.09);
+  --shadow-lg: 0 24px 64px rgba(22, 35, 74, 0.14);
+  --shadow-glow: 0 10px 26px rgba(94, 72, 255, 0.22);
+}

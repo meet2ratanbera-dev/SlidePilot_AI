@@ -1,0 +1,253 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: #060913;
+  color: #f4f6fb;
+  font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
+}
+
+.present-toolbar {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  background: #0d1426;
+  border-bottom: 1px solid rgba(124, 145, 206, 0.2);
+}
+
+.file-title,
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.file-title {
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 65%;
+  overflow: hidden;
+}
+
+.file-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+}
+
+.toolbar-actions button {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(124, 145, 206, 0.25);
+  background: #17223a;
+  color: #ecf0f8;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.toolbar-actions button:hover {
+  background: #233356;
+}
+
+.display-hint {
+  font-size: 11px;
+  color: #98a8be;
+}
+
+#stage {
+  position: relative;
+  height: calc(100vh - 54px);
+  width: 100%;
+  display: grid;
+  place-items: center;
+  background: #070b15;
+}
+
+#stage.pptx-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 24px 72px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 0, #1e2845, #060913 72%);
+  cursor: grab;
+  touch-action: none;
+}
+
+#stage.panning {
+  cursor: grabbing;
+}
+
+.faithful-slide {
+  width: 100%;
+  height: 100%;
+  max-width: 1600px;
+  max-height: 100%;
+  display: block;
+  transform-origin: center center;
+}
+
+#stage .pdf-slide {
+  flex: none;
+  max-width: none;
+  max-height: none;
+}
+
+.empty {
+  text-align: center;
+  padding: 24px;
+}
+
+.empty-logo-img {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+}
+
+.empty h1 {
+  font-size: 24px;
+  margin: 18px 0 8px;
+}
+
+.empty p {
+  font-size: 14px;
+  color: #95a2b7;
+}
+
+/* Overlays: Laser, Digital Pen & Spotlight */
+.projector-overlays {
+  position: fixed;
+  inset: 54px 0 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+body.fullscreen .projector-overlays {
+  inset: 0;
+}
+
+#annotationLayer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.spotlight-layer {
+  position: absolute;
+  inset: 0;
+  transition: background 60ms linear;
+}
+
+.laser-dot {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #ff2e54 45%, rgba(255, 46, 84, 0) 75%);
+  box-shadow: 0 0 24px 8px rgba(255, 46, 84, 0.78);
+  transform: translate(-50%, -50%);
+}
+
+.paused-overlay {
+  position: fixed;
+  z-index: 6;
+  inset: 54px 0 0;
+  background: #050811;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.paused-overlay span {
+  font-size: 42px;
+  color: #a99bff;
+}
+
+.paused-overlay strong {
+  font-size: 17px;
+  color: #d5deef;
+}
+
+.slide-controls {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 28, 52, 0.92);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  color: #d9e3f5;
+  font-size: 12px;
+}
+
+.slide-controls button {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: #273858;
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.slide-controls button:hover:not(:disabled) {
+  background: #445f91;
+}
+
+.slide-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.loading {
+  position: fixed;
+  inset: 54px 0 0;
+  z-index: 7;
+  background: rgba(7, 11, 21, 0.94);
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+body.fullscreen .present-toolbar {
+  display: none;
+}
+
+body.fullscreen #stage {
+  height: 100vh;
+}
+
+body.fullscreen .paused-overlay {
+  inset: 0;
+}
+
+body.fullscreen .slide-controls:not(:hover) {
+  opacity: 0.25;
+  transition: opacity 0.25s;
+}

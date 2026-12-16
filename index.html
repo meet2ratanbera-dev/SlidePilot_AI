@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070b18" />
+    <title>SlidePilot AI — AI-Powered Presentation Assistant</title>
+    <link rel="icon" type="image/svg+xml" href="slidepilotai-logo.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="src/styles/tokens.css" />
+    <link rel="stylesheet" href="src/styles/base.css" />
+    <link rel="stylesheet" href="src/styles/welcome.css" />
+    <link rel="stylesheet" href="src/styles/dashboard.css" />
+    <link rel="stylesheet" href="src/styles/presenter.css" />
+    <link rel="stylesheet" href="src/styles/ai-assistant.css" />
+  </head>
+  <body>
+    <main id="app">
+      <!-- Welcome Landing Screen -->
+      <section class="welcome-screen" id="welcomeScreen">
+        <header class="welcome-top">
+          <div class="brand">
+            <img src="slidepilotai-logo.svg" alt="SlidePilot AI" class="brand-logo" />
+            <span>SlidePilot AI</span>
+          </div>
+          <div class="welcome-actions">
+            <button class="btn btn-sm" id="showSignUp" type="button">Sign up</button>
+            <button class="btn btn-primary btn-sm" id="showLogin" type="button">Log in</button>
+            <button class="btn btn-icon" id="welcomeTheme" type="button" aria-label="Toggle theme">☼</button>
+          </div>
+        </header>
+
+        <div class="welcome-body">
+          <div class="welcome-content">
+            <div class="eyebrow"><span class="pulse-dot"></span> AI PRESENTER VIEW &amp; VOICE COPILOT</div>
+            <h1>Present with<br /><span>intelligence.</span></h1>
+            <p class="welcome-copy">
+              Combine PowerPoint-grade Presenter View, dual-screen projector delivery, live AI slide explanations, and multilingual voice control in one workspace.
+            </p>
+            <div class="welcome-cta-row">
+              <button class="btn btn-primary" id="enterDashboard" type="button">Log in to continue →</button>
+              <button class="btn" id="welcomeQuickUpload" type="button">Create account</button>
+            </div>
+            <div class="welcome-points">
+              <span><i></i> Gemini AI Copilot</span>
+              <span><i></i> Voice &amp; Laser Control</span>
+              <span><i></i> Supabase Cloud Sync</span>
+            </div>
+          </div>
+
+          <div class="welcome-art" aria-hidden="true">
+            <div class="orbit"></div>
+            <div class="orbit orbit-two"></div>
+            <div class="slide-preview-hero">
+              <div class="hero-chip-row">
+                <span class="badge badge-accent">SLIDE 04 · ARCHITECTURE</span>
+                <span class="badge badge-success">● LIVE</span>
+              </div>
+              <div class="hero-bars">
+                <div class="hero-bar title"></div>
+                <div class="hero-bar"></div>
+                <div class="hero-bar short"></div>
+              </div>
+              <div class="hero-chart">
+                <span style="height:35%"></span>
+                <span style="height:56%"></span>
+                <span style="height:48%"></span>
+                <span style="height:78%"></span>
+                <span style="height:64%"></span>
+                <span style="height:95%"></span>
+              </div>
+            </div>
+            <div class="floating-badge top-right">✦ AI Speaker Notes Ready</div>
+            <div class="floating-badge bottom-left">🎙 “Explain this diagram”</div>
+          </div>
+        </div>
+
+        <footer class="welcome-footer">
+          SLIDEPILOT AI • SUPABASE AUTH &amp; CLOUD STORAGE • GEMINI AI COPILOT
+        </footer>
+
+        <!-- Auth Modal -->
+        <div class="modal-backdrop hidden" id="loginPanel" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+          <section class="modal-dialog">
+            <div class="modal-header">
+              <div>
+                <span class="badge badge-accent">SLIDEPILOT ACCOUNT</span>
+                <h3 id="loginTitle" style="margin-top:8px;">Log in</h3>
+              </div>
+              <button class="btn btn-ghost btn-icon" id="closeLogin" type="button" aria-label="Close login">×</button>
+            </div>
+            <p id="loginSubtitle" style="margin:0 0 16px;color:var(--muted);font-size:13px;">Sign in with your Supabase account to access your presentations, notes, and analytics.</p>
+            <button class="btn" id="googleSignIn" type="button" style="width:100%;">
+              <strong>G</strong> Continue with Google
+            </button>
+            <div class="auth-divider"><span>or continue with email</span></div>
+            <form class="auth-form" id="loginForm">
+              <label class="auth-field hidden" id="loginNameField">
+                Your name
+                <input class="input" id="loginName" type="text" autocomplete="name" placeholder="Your full name" />
+              </label>
+              <label class="auth-field">
+                Email address
+                <input class="input" id="loginEmail" type="email" autocomplete="username" required placeholder="you@example.com" />
+              </label>
+              <label class="auth-field">
+                Password
+                <input class="input" id="loginPassword" type="password" autocomplete="current-password" minlength="8" required placeholder="Minimum 8 characters" />
+              </label>
+              <button class="btn btn-primary" id="loginSubmit" type="submit" style="width:100%;">Log in →</button>
+            </form>
+            <p class="auth-status" id="loginStatus" role="status"></p>
+            <button class="btn btn-ghost btn-sm" id="loginModeToggle" type="button" style="margin-top:6px;">Sign up with email</button>
+          </section>
+        </div>
+      </section>
+
+      <!-- Main SaaS Dashboard Shell -->
+      <section class="dashboard-screen hidden" id="dashboardScreen">
+        <aside class="sidebar" id="sidebar"></aside>
+
+        <div class="dashboard-main">
+          <header class="topbar">
+            <button class="btn btn-icon mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Toggle navigation">☰</button>
+            <label class="topbar-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+              <input id="globalSearchInput" type="search" placeholder="Search presentations…" aria-label="Search presentations" />
+            </label>
+            <div class="top-actions">
+              <span class="mode-pill" id="topModePill"><i></i> <span id="topModeText">Supabase Cloud</span></span>
+              <div class="theme-switch" role="group" aria-label="Color theme">
+                <button id="setLightTheme" type="button" aria-label="Light theme">☼</button>
+                <button id="setDarkTheme" type="button" aria-label="Dark theme">☾</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="page-content">
+            <!-- Persistent Presenter Console mount (visible while presenting or when deck selected) -->
+            <div id="presenterConsoleMount" class="hidden"></div>
+
+            <!-- 8 Modular Navigation Views -->
+            <section class="page-view active" id="dashboardPage"></section>
+            <section class="page-view" id="presentationsPage"></section>
+            <section class="page-view" id="recentPage"></section>
+            <section class="page-view" id="aiPage"></section>
+            <section class="page-view" id="analyticsPage"></section>
+            <section class="page-view" id="voicePage"></section>
+            <section class="page-view" id="settingsPage"></section>
+            <section class="page-view" id="helpPage"></section>
+          </div>
+
+          <footer class="dashboard-footer">
+            SLIDEPILOT AI • POWERPOINT &amp; PDF PRESENTER VIEW • VOICE + GEMINI COPILOT
+          </footer>
+        </div>
+      </section>
+
+      <input id="quickHiddenFileInput" type="file" accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden />
+    </main>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
