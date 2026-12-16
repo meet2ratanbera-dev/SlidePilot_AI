@@ -1,12 +1,21 @@
 import { escapeHtml, formatDuration } from './utils/helpers.js';
 import { createSmartphoneTransport, normalizeBackendOrigin } from './services/remote-transport.js';
+import logoUrl from '../slidepilotai-logo.svg';
 
 const root = document.querySelector('#remoteApp');
 const PEN_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#34d399'];
 
+function getInitialBackendOrigin() {
+  try {
+    const param = new URLSearchParams(window.location.search).get('backend');
+    if (param) return normalizeBackendOrigin(param, window.location.origin);
+  } catch {}
+  return window.location.origin;
+}
+
 let session = null; // { sessionId, deviceId, remoteToken, deviceName, status, state }
 let transport = null;
-let backendOrigin = window.location.origin;
+let backendOrigin = getInitialBackendOrigin();
 let theme = localStorage.getItem('slidepilot-remote-theme') || 'dark';
 let pointerMode = 'laser'; // 'laser' | 'freehand' | 'highlighter' | 'eraser' | 'spotlight'
 let penColor = PEN_COLORS[0];
@@ -230,7 +239,7 @@ function renderConnectionScreen() {
   root.innerHTML = `
     <header class="remote-header">
       <div style="display:flex;align-items:center;gap:10px;">
-        <img src="slidepilotai-logo.svg" alt="SlidePilot AI" style="width:34px;height:34px;border-radius:10px;" />
+        <img src="${logoUrl}" alt="SlidePilot AI" style="width:34px;height:34px;border-radius:10px;" />
         <div>
           <strong style="font-size:15px;">SlidePilot AI</strong>
           <div style="font-size:11px;color:var(--muted);">Smartphone Remote v3.0</div>

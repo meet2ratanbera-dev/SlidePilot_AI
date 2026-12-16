@@ -9,8 +9,10 @@ function formatCodeDisplay(code) {
 
 export function createRemoteConnectModal({
   networkInfo,
-  initialSession,
+  initialSession = null,
   initialMode = 'local',
+  initialInternetOrigin = '',
+  backendError = '',
   onRegenerateCode,
   onApproveDevice,
   onDisconnectDevice,
@@ -24,13 +26,15 @@ export function createRemoteConnectModal({
   backdrop.className = 'modal-backdrop';
 
   let state = {
-    pairingCode: initialSession.pairingCode,
-    pairingExpiresAt: initialSession.pairingExpiresAt,
-    remoteEnabled: initialSession.remoteEnabled !== false,
+    networkInfo: networkInfo || {},
+    pairingCode: initialSession?.pairingCode || '',
+    pairingExpiresAt: initialSession?.pairingExpiresAt || null,
+    remoteEnabled: Boolean(initialSession && initialSession.remoteEnabled !== false),
     devices: [],
-    transportMode: 'connecting',
+    transportMode: initialSession ? 'connecting' : 'offline',
     connectionMode: initialMode,
-    internetOrigin: networkInfo?.publicRemoteUrl || '',
+    internetOrigin: initialInternetOrigin || networkInfo?.publicRemoteUrl || '',
+    backendError: backendError || '',
     qrSvg: '',
   };
 
@@ -40,7 +44,7 @@ export function createRemoteConnectModal({
     if (state.connectionMode === 'internet' && state.internetOrigin) {
       return `${state.internetOrigin.replace(/\/$/, '')}/remote`;
     }
-    const primaryIp = networkInfo?.primaryLanIp;
+    const primaryIp = state.networkInfo?.primaryLanIp;
     const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '5173');
     if (primaryIp) {
       return `${window.location.protocol}//${primaryIp}:${port}/remote`;
@@ -63,7 +67,12 @@ export function createRemoteConnectModal({
   }
 
   function remainingCodeText() {
-    if (!state.pairingCode || !state.pairingExpiresAt) return 'Code used or expired — generate a new code';
+    if (!state.pairingCode) {
+      return state.backendError
+        ? 'Backend server required to generate a pairing code'
+        : 'Code used or expired — generate a new code';
+    }
+    if (!state.pairingExpiresAt) return 'Code used or expired — generate a new code';
     const sec = Math.max(0, Math.floor((state.pairingExpiresAt - Date.now()) / 1000));
     if (sec <= 0) return 'Code expired — generate a new code';
     const m = Math.floor(sec / 60);
@@ -76,7 +85,18 @@ export function createRemoteConnectModal({
     const targetUrl = resolveTargetUrl();
     const pendingDevices = state.devices.filter(d => d.status === 'pending');
     const approvedDevices = state.devices.filter(d => d.status === 'approved');
-    const hasLanIp = Boolean(networkInfo?.primaryLanIp);
+    const hasLanIp = Boolean(state.networkInfo?.primaryLanIp);
+    const hasSession = Boolean(state.pairingCode || state.transportMode === 'websocket');
+    const statusBadgeClass = state.transportMode === 'websocket'
+      ? 'badge-success'
+      : state.transportMode === 'offline'
+        ? 'badge-danger'
+        : 'badge-warning';
+    const statusBadgeText = state.transportMode === 'websocket'
+      ? '● Live WS'
+      : state.transportMode === 'offline'
+        ? '● Backend Offline'
+        : '◌ Syncing';
 
     backdrop.innerHTML = `
       <div class="modal-dialog" style="max-width:640px;max-height:90vh;overflow:auto;">
@@ -86,8 +106,8 @@ export function createRemoteConnectModal({
             <h3 style="margin:6px 0 0;">Connect Smartphone</h3>
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
-            <span class="badge ${state.transportMode === 'websocket' ? 'badge-success' : 'badge-warning'}">
-              ${state.transportMode === 'websocket' ? '● Live WS' : '◌ Syncing'}
+            <span class="badge ${statusBadgeClass}">
+              ${statusBadgeText}
             </span>
             <button class="btn btn-ghost btn-icon" type="button" data-close aria-label="Close">×</button>
           </div>
@@ -99,17 +119,25 @@ export function createRemoteConnectModal({
             <button class="btn btn-sm ${state.connectionMode === 'internet' ? 'btn-primary' : ''}" type="button" data-net-mode="internet">Internet Mode (HTTPS)</button>
           </div>
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="remoteEnabledToggle" ${state.remoteEnabled ? 'checked' : ''} />
+            <input type="checkbox" id="remoteEnabledToggle" ${state.remoteEnabled ? 'checked' : ''} ${hasSession ? '' : 'disabled'} />
             <span>Remote Enabled</span>
           </label>
         </div>
+
+        ${state.backendError ? `
+          <div style="font-size:12px;color:var(--text-secondary);padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);margin-bottom:14px;line-height:1.5;">
+            <strong style="color:var(--amber);">Node Backend Needed for Smartphone Remote:</strong>
+            Static hosts like Vercel only serve the frontend — the WebSocket relay (<code>server/index.js</code>) is not running on this domain.
+            Run <code>npm run dev</code> locally for <strong>Local Wi-Fi Mode</strong>, or host <code>server/index.js</code> (Render, Railway, Fly.io, or Cloudflare Tunnel) and enter its <code>https://...</code> URL below.
+          </div>
+        ` : ''}
 
         ${state.connectionMode === 'internet' ? `
           <div style="margin-bottom:14px;display:grid;gap:6px;">
             <label style="font-size:12px;color:var(--muted);">Online Backend URL (HTTPS required for Internet Mode)</label>
             <div style="display:flex;gap:8px;">
               <input class="input" id="internetBackendInput" type="url" placeholder="https://your-slidepilot-api.example.com" value="${escapeHtml(state.internetOrigin)}" />
-              <button class="btn btn-sm" id="applyInternetBtn" type="button">Apply</button>
+              <button class="btn btn-sm btn-primary" id="applyInternetBtn" type="button">Apply</button>
             </div>
           </div>
         ` : ''}
@@ -127,7 +155,7 @@ export function createRemoteConnectModal({
               <small id="codeCountdownText" style="color:var(--muted);">${escapeHtml(remainingCodeText())}</small>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn btn-sm" id="regenCodeBtn" type="button">↻ Generate New Code</button>
+              <button class="btn btn-sm" id="regenCodeBtn" type="button" ${hasSession ? '' : 'disabled'}>↻ Generate New Code</button>
               <button class="btn btn-sm" id="copyRemoteUrlBtn" type="button">Copy Phone URL</button>
             </div>
             <div>

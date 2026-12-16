@@ -21,6 +21,18 @@ import { showConfirmModal, showPromptModal } from './components/modal.js';
 import { renderSidebar, setActiveNav, updateSidebarUser } from './components/sidebar.js';
 import { renderDashboardView } from './components/dashboard.js';
 
+const SAVED_REMOTE_BACKEND = (() => {
+  try {
+    return (
+      localStorage.getItem('slidepilot-remote-backend') ||
+      import.meta.env?.VITE_REMOTE_PUBLIC_URL ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+})();
+
 const state = {
   user: null,
   preferences: preferencesService.getAllPreferences(),
@@ -48,8 +60,8 @@ const state = {
   remoteHostSession: null,
   remoteTransport: null,
   remoteModal: null,
-  remoteBackendOrigin: window.location.origin,
-  remoteConnectionMode: 'local',
+  remoteBackendOrigin: SAVED_REMOTE_BACKEND || window.location.origin,
+  remoteConnectionMode: SAVED_REMOTE_BACKEND ? 'internet' : 'local',
   rehearsalSnapshot: null,
   rehearsalMicListening: false,
   rehearsalLastReport: null,
@@ -954,64 +966,118 @@ async function ensureHostRemoteSession(backendOrigin = state.remoteBackendOrigin
 }
 
 async function openRemotePairingModal() {
-  try {
-    const token = await authService.getAccessToken().catch(() => null);
-    const headers = token ? { Authorization: `Bearer ${token}` } : {};
-    const [netRes, session, { createRemoteConnectModal }, { normalizeBackendOrigin }] = await Promise.all([
-      fetch(`${state.remoteBackendOrigin}/api/remote/network`, { headers }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
-      ensureHostRemoteSession(),
-      import('./components/remote-connect-modal.js'),
-      import('./services/remote-transport.js'),
-    ]);
+  const isLocalHostOrigin =
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname.startsWith('192.168.') ||
+    window.location.hostname.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(window.location.hostname);
 
-    state.remoteModal?.close?.();
-    state.remoteModal = createRemoteConnectModal({
-      networkInfo: netRes,
-      initialSession: session,
-      initialMode: state.remoteConnectionMode,
-      onRegenerateCode: () => state.remoteTransport?.regenerateCode(),
-      onApproveDevice: (deviceId, approved) => state.remoteTransport?.approveDevice(deviceId, approved),
-      onDisconnectDevice: deviceId => state.remoteTransport?.disconnectDevice(deviceId),
-      onDisconnectAll: () => state.remoteTransport?.disconnectAll(),
-      onToggleRemote: enabled => state.remoteTransport?.toggleRemote(enabled),
-      onEndSession: async () => {
-        await closeRemoteSession();
-        showToast('Remote session ended and all devices disconnected.');
-      },
-      onModeChange: async (mode, customUrl) => {
-        state.remoteConnectionMode = mode;
-        if (mode === 'internet' && customUrl) {
-          try {
-            const normalized = normalizeBackendOrigin(customUrl);
-            if (normalized !== state.remoteBackendOrigin) {
-              await closeRemoteSession();
-              state.remoteBackendOrigin = normalized;
-              const nextSess = await ensureHostRemoteSession(normalized);
-              state.remoteModal?.update({
-                pairingCode: nextSess.pairingCode,
-                pairingExpiresAt: nextSess.pairingExpiresAt,
-              });
-            }
-          } catch (err) {
-            showToast(err.message, { type: 'error' });
+  const token = await authService.getAccessToken().catch(() => null);
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+  const [{ createRemoteConnectModal }, { normalizeBackendOrigin }] = await Promise.all([
+    import('./components/remote-connect-modal.js'),
+    import('./services/remote-transport.js'),
+  ]);
+
+  let netRes = {};
+  let session = null;
+  let backendError = '';
+
+  try {
+    const [fetchedNet, createdSession] = await Promise.all([
+      fetch(`${state.remoteBackendOrigin}/api/remote/network`, { headers }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+      ensureHostRemoteSession(state.remoteBackendOrigin),
+    ]);
+    netRes = fetchedNet;
+    session = createdSession;
+  } catch (err) {
+    backendError = err?.message || 'Remote session endpoint unavailable.';
+    if (!isLocalHostOrigin && state.remoteConnectionMode === 'local') {
+      state.remoteConnectionMode = 'internet';
+    }
+  }
+
+  state.remoteModal?.close?.();
+  state.remoteModal = createRemoteConnectModal({
+    networkInfo: netRes,
+    initialSession: session,
+    initialMode: state.remoteConnectionMode,
+    initialInternetOrigin: state.remoteBackendOrigin !== window.location.origin ? state.remoteBackendOrigin : '',
+    backendError,
+    onRegenerateCode: () => state.remoteTransport?.regenerateCode(),
+    onApproveDevice: (deviceId, approved) => state.remoteTransport?.approveDevice(deviceId, approved),
+    onDisconnectDevice: deviceId => state.remoteTransport?.disconnectDevice(deviceId),
+    onDisconnectAll: () => state.remoteTransport?.disconnectAll(),
+    onToggleRemote: enabled => state.remoteTransport?.toggleRemote(enabled),
+    onEndSession: async () => {
+      await closeRemoteSession();
+      showToast('Remote session ended and all devices disconnected.');
+    },
+    onModeChange: async (mode, customUrl) => {
+      state.remoteConnectionMode = mode;
+      if (mode === 'internet' && customUrl) {
+        try {
+          const normalized = normalizeBackendOrigin(customUrl);
+          localStorage.setItem('slidepilot-remote-backend', normalized);
+          if (normalized !== state.remoteBackendOrigin || !state.remoteHostSession) {
+            await closeRemoteSession({ keepModal: true });
+            state.remoteBackendOrigin = normalized;
+            const [nextNet, nextSess] = await Promise.all([
+              fetch(`${normalized}/api/remote/network`, { headers }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+              ensureHostRemoteSession(normalized),
+            ]);
+            state.remoteModal?.update({
+              networkInfo: nextNet,
+              pairingCode: nextSess.pairingCode,
+              pairingExpiresAt: nextSess.pairingExpiresAt,
+              remoteEnabled: nextSess.remoteEnabled !== false,
+              transportMode: 'connecting',
+              backendError: '',
+            });
+            showToast('Connected to Internet Mode backend.', { type: 'success' });
           }
-        } else if (mode === 'local' && state.remoteBackendOrigin !== window.location.origin) {
-          await closeRemoteSession();
-          state.remoteBackendOrigin = window.location.origin;
-          const nextSess = await ensureHostRemoteSession(window.location.origin);
+        } catch (err) {
           state.remoteModal?.update({
-            pairingCode: nextSess.pairingCode,
-            pairingExpiresAt: nextSess.pairingExpiresAt,
+            pairingCode: '',
+            pairingExpiresAt: null,
+            remoteEnabled: false,
+            transportMode: 'offline',
+            backendError: err.message,
+          });
+          showToast(err.message, { type: 'error' });
+        }
+      } else if (mode === 'local') {
+        try {
+          localStorage.removeItem('slidepilot-remote-backend');
+          if (state.remoteBackendOrigin !== window.location.origin || !state.remoteHostSession) {
+            await closeRemoteSession({ keepModal: true });
+            state.remoteBackendOrigin = window.location.origin;
+            const nextSess = await ensureHostRemoteSession(window.location.origin);
+            state.remoteModal?.update({
+              pairingCode: nextSess.pairingCode,
+              pairingExpiresAt: nextSess.pairingExpiresAt,
+              remoteEnabled: nextSess.remoteEnabled !== false,
+              transportMode: 'connecting',
+              backendError: '',
+            });
+          }
+        } catch (err) {
+          state.remoteModal?.update({
+            pairingCode: '',
+            pairingExpiresAt: null,
+            remoteEnabled: false,
+            transportMode: 'offline',
+            backendError: err.message,
           });
         }
-      },
-      onClose: () => {
-        state.remoteModal = null;
-      },
-    });
-  } catch (err) {
-    showToast(err.message || 'Start the API server (npm run dev) to connect a smartphone.', { type: 'warning' });
-  }
+      }
+    },
+    onClose: () => {
+      state.remoteModal = null;
+    },
+  });
 }
 
 function pushRemoteState(slideState, timers) {
@@ -1019,9 +1085,11 @@ function pushRemoteState(slideState, timers) {
   state.remoteTransport.sendState(buildRemoteHostState(slideState, timers));
 }
 
-async function closeRemoteSession() {
-  state.remoteModal?.close?.();
-  state.remoteModal = null;
+async function closeRemoteSession({ keepModal = false } = {}) {
+  if (!keepModal) {
+    state.remoteModal?.close?.();
+    state.remoteModal = null;
+  }
   if (state.remoteTransport) {
     await state.remoteTransport.endSession().catch(() => {});
   }
