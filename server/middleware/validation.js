@@ -1,3 +1,5 @@
+import { isAllowedSlidePilotOrigin } from '../utils/network.js';
+
 const ALLOWED_PROVIDERS = new Set(['ollama', 'gemini', 'groq', 'openrouter']);
 const ALLOWED_NOTE_STYLES = new Set([
   'short',
@@ -9,15 +11,14 @@ const ALLOWED_NOTE_STYLES = new Set([
   'transitions',
 ]);
 
-export function applyCorsAndCheckOrigin(req, res, allowedOrigins = []) {
+export function applyCorsAndCheckOrigin(req, res, allowedOrigins = [], lanIps = []) {
   const origin = req.headers?.origin;
   if (!origin) return { ok: true };
 
   const hostOrigin = req.headers?.host ? `http://${req.headers.host}` : '';
   const isAllowed =
-    allowedOrigins.includes('*') ||
-    allowedOrigins.includes(origin) ||
-    (hostOrigin && origin === hostOrigin);
+    (hostOrigin && origin === hostOrigin) ||
+    isAllowedSlidePilotOrigin(origin, { allowedOrigins, lanIps });
 
   if (!isAllowed) {
     return { ok: false, status: 403, code: 'CORS_FORBIDDEN', error: 'Cross-origin request blocked by CORS policy.' };
@@ -159,11 +160,12 @@ export function validateRehearsalFeedbackBody(body) {
 }
 
 export function validateRemotePairBody(body) {
-  const code = String(body.pairingCode || '').trim();
+  const code = String(body.pairingCode || '').replace(/\s+/g, '').trim();
   if (!/^\d{6}$/.test(code)) {
     throw createValidationError('Pairing code must be a 6-digit number.');
   }
-  return { pairingCode: code };
+  const deviceName = String(body.deviceName || '').trim().slice(0, 60);
+  return { pairingCode: code, deviceName };
 }
 
 export function sanitizeErrorMessage(err) {

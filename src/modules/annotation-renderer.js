@@ -1,4 +1,4 @@
-export const PEN_TOOLS = ['freehand', 'arrow', 'circle', 'underline', 'eraser'];
+export const PEN_TOOLS = ['freehand', 'highlighter', 'arrow', 'circle', 'underline', 'eraser'];
 export const PEN_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#34d399', '#c084fc'];
 
 /**
@@ -18,11 +18,17 @@ export function renderStrokesToCanvas(canvas, strokes = [], draftStroke = null) 
     ctx.save();
     ctx.strokeStyle = stroke.color || '#f43f5e';
     ctx.fillStyle = stroke.color || '#f43f5e';
-    ctx.lineWidth = Math.max(2, (stroke.width || 3) * (w / 960));
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    if (stroke.tool === 'freehand') {
+    if (stroke.tool === 'highlighter') {
+      ctx.globalAlpha = 0.36;
+      ctx.lineWidth = Math.max(12, (stroke.width || 3) * 4.5 * (w / 960));
+    } else {
+      ctx.lineWidth = Math.max(2, (stroke.width || 3) * (w / 960));
+    }
+
+    if (stroke.tool === 'freehand' || stroke.tool === 'highlighter') {
       ctx.beginPath();
       ctx.moveTo(pts[0].x * w, pts[0].y * h);
       for (let i = 1; i < pts.length; i++) {

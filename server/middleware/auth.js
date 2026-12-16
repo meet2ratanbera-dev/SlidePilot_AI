@@ -66,7 +66,28 @@ export function createSupabaseJwtVerifier({ url, anonKey, createClientImpl = cre
  * - In local-only mode without Supabase credentials (`!requireAuth && !verifier`), only local loopback requests are permitted.
  */
 export async function authenticateApiRequest(req, { verifier = null, requireAuth = false, allowLocalLoopback = true } = {}) {
-  if (!verifier && !requireAuth) {
+  const token = readBearerToken(req);
+
+  if (token) {
+    if (!verifier) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'AUTH_NOT_CONFIGURED',
+        error: 'Server Supabase authentication verifier is not configured.',
+      };
+    }
+    const verified = await verifier(token);
+    if (!verified?.ok) return verified;
+    return {
+      ok: true,
+      mode: 'cloud',
+      user: verified.user,
+      token,
+    };
+  }
+
+  if (!requireAuth) {
     if (allowLocalLoopback && isLoopbackAddress(req.socket?.remoteAddress)) {
       return {
         ok: true,
@@ -82,31 +103,10 @@ export async function authenticateApiRequest(req, { verifier = null, requireAuth
     };
   }
 
-  const token = readBearerToken(req);
-  if (!token) {
-    return {
-      ok: false,
-      status: 401,
-      code: 'MISSING_TOKEN',
-      error: 'Missing Authorization Bearer token. Sign in with Supabase Cloud to access this endpoint.',
-    };
-  }
-
-  if (!verifier) {
-    return {
-      ok: false,
-      status: 503,
-      code: 'AUTH_NOT_CONFIGURED',
-      error: 'Server Supabase authentication verifier is not configured.',
-    };
-  }
-
-  const verified = await verifier(token);
-  if (!verified?.ok) return verified;
   return {
-    ok: true,
-    mode: 'cloud',
-    user: verified.user,
-    token,
+    ok: false,
+    status: 401,
+    code: 'MISSING_TOKEN',
+    error: 'Missing Authorization Bearer token. Sign in with Supabase Cloud to access this endpoint.',
   };
 }

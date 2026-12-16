@@ -173,10 +173,16 @@ test('Remote session ownership, expiration, and command validation are enforced'
     const pairRes = await fetch(`${baseUrl}/api/remote/pair`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pairingCode: created.pairingCode }),
+      body: JSON.stringify({ pairingCode: created.pairingCode, deviceName: 'Security Test Phone' }),
     });
     assert.equal(pairRes.status, 200);
     const paired = await pairRes.json();
+
+    await fetch(`${baseUrl}/api/remote/devices/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.hostToken}` },
+      body: JSON.stringify({ sessionId: paired.sessionId, deviceId: paired.deviceId, approved: true }),
+    });
 
     // Out-of-bounds laser coordinates rejected -> 400
     const badLaser = await fetch(`${baseUrl}/api/remote/command`, {

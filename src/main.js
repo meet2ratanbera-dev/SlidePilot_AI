@@ -41,7 +41,10 @@ const state = {
   aiRecommendations: {},
   accountSetupMode: false,
   remoteHostSession: null,
-  remoteEventSource: null,
+  remoteTransport: null,
+  remoteModal: null,
+  remoteBackendOrigin: window.location.origin,
+  remoteConnectionMode: 'local',
   rehearsalSnapshot: null,
   rehearsalMicListening: false,
   rehearsalLastReport: null,
@@ -654,116 +657,219 @@ function toggleRehearsalMic() {
   renderActivePage();
 }
 
-// --- Mobile Remote Pairing & Sync ---
+// --- Smartphone Remote Pairing & Real-Time Sync ---
+function buildSlidePreviewPayload(slideNum) {
+  const slide = state.extractedDeck?.slides?.[slideNum - 1];
+  if (!slide) return null;
+  let imageDataUrl = null;
+  if (slide.thumbnailHtml) {
+    const imgMatch = slide.thumbnailHtml.match(/src="(data:image\/[^"]+)"/i);
+    if (imgMatch?.[1] && imgMatch[1].length <= 200_000) {
+      imageDataUrl = imgMatch[1];
+    } else if (slide.thumbnailHtml.includes('<svg') && slide.thumbnailHtml.length <= 160_000) {
+      try {
+        const encoded = btoa(unescape(encodeURIComponent(slide.thumbnailHtml)));
+        const candidate = `data:image/svg+xml;base64,${encoded}`;
+        if (candidate.length <= 200_000) imageDataUrl = candidate;
+      } catch {}
+    }
+  }
+  return {
+    slideNumber: slide.slideNumber,
+    title: slide.title || `Slide ${slideNum}`,
+    text: (slide.text || '').slice(0, 420),
+    imageDataUrl,
+  };
+}
+
+function buildRemoteHostState(slideState = presentationMgr.getState(), timers = presentationMgr.getTimers()) {
+  const current = slideState.current || 1;
+  const total = slideState.total || state.extractedDeck?.totalSlides || 1;
+  const slideObj = state.extractedDeck?.slides?.[current - 1];
+  const notes = state.customNotesMap[current] ?? slideObj?.notes ?? slideState.notes ?? '';
+  return {
+    current,
+    total,
+    title: slideState.title || state.activeDeckMeta?.name || 'Presentation',
+    notes,
+    paused: Boolean(slideState.paused),
+    screenMode: slideState.screenMode || 'normal',
+    totalElapsedSec: timers?.totalElapsedSec || 0,
+    currentPreview: buildSlidePreviewPayload(current),
+    nextPreview: current < total ? buildSlidePreviewPayload(current + 1) : null,
+  };
+}
+
+async function handleIncomingRemoteCommand(command) {
+  if (!command?.type) return;
+  if (command.type === 'SLIDEPILOT_LASER') {
+    await ensureToolsLoaded();
+    presentationMgr.sendLaser({ ...command, pxSize: laserCtrl.getState().pxSize || 16 });
+    presenterConsole?.updateTools({ laser: { ...command, pxSize: laserCtrl.getState().pxSize || 16 } });
+    return;
+  }
+  if (command.type === 'SLIDEPILOT_SPOTLIGHT') {
+    await ensureToolsLoaded();
+    spotlightCtrl.toggle(Boolean(command.active));
+    if (command.active) spotlightCtrl.move(command.x ?? 0.5, command.y ?? 0.5);
+    return;
+  }
+  if (command.type === 'SLIDEPILOT_PEN_TOOL') {
+    await ensureToolsLoaded();
+    if (laserCtrl.getState().active) laserCtrl.toggle(false);
+    annotationCtrl.toggle(Boolean(command.active), presentationMgr.getState().current || 1);
+    if (command.tool) annotationCtrl.setTool(command.tool, presentationMgr.getState().current || 1);
+    if (command.color) annotationCtrl.setColor(command.color, presentationMgr.getState().current || 1);
+    return;
+  }
+  if (command.type === 'SLIDEPILOT_PEN_STROKE') {
+    await ensureToolsLoaded();
+    const slideNum = presentationMgr.getState().current || 1;
+    if (!annotationCtrl.getState(slideNum).active && ['down', 'move'].includes(command.action)) {
+      annotationCtrl.toggle(true, slideNum);
+    }
+    if (command.action === 'down') annotationCtrl.beginStroke(slideNum, command.x, command.y);
+    else if (command.action === 'move') annotationCtrl.extendStroke(slideNum, command.x, command.y);
+    else if (command.action === 'up') annotationCtrl.endStroke(slideNum);
+    else if (command.action === 'undo') annotationCtrl.undo(slideNum);
+    else if (command.action === 'clear') annotationCtrl.clearSlide(slideNum);
+    return;
+  }
+  if (command.type === 'SLIDEPILOT_SCREEN_MODE') {
+    presentationMgr.setScreenMode(command.mode || 'normal');
+    return;
+  }
+  if (command.type === 'SLIDEPILOT_END_PRESENT') {
+    if (presentationMgr.isPresenting()) presentationMgr.endPresentation(true);
+    return;
+  }
+  presentationMgr.sendAction(command);
+}
+
+async function ensureHostRemoteSession(backendOrigin = state.remoteBackendOrigin) {
+  if (state.remoteHostSession && state.remoteTransport) return state.remoteHostSession;
+  const token = await authService.getAccessToken().catch(() => null);
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${backendOrigin}/api/remote/sessions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      requireApproval: true,
+      state: buildRemoteHostState(),
+    }),
+  });
+  const session = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(session.error || 'Remote session endpoint unavailable.');
+
+  const { createHostRemoteTransport } = await import('./services/remote-transport.js');
+  state.remoteHostSession = session;
+  state.remoteTransport = createHostRemoteTransport({
+    backendOrigin,
+    sessionId: session.sessionId,
+    hostToken: session.hostToken,
+    onCommand: msg => handleIncomingRemoteCommand(msg.command),
+    onPairRequest: device => {
+      showToast(`Pairing request from “${device?.deviceName || 'Smartphone'}”. Open Connect Smartphone to approve.`, {
+        type: 'warning',
+        duration: 6000,
+      });
+    },
+    onDevicesUpdated: info => {
+      const devices = info.devices || [];
+      const pendingCount = devices.filter(d => d.status === 'pending').length;
+      const connectedCount = devices.filter(d => d.status === 'approved' && d.connected).length;
+      presenterConsole?.setRemoteStatus(connectedCount, pendingCount);
+      state.remoteModal?.update({
+        devices,
+        ...(info.remoteEnabled !== undefined ? { remoteEnabled: info.remoteEnabled } : {}),
+        ...(info.pairingCode !== undefined ? { pairingCode: info.pairingCode } : {}),
+        ...(info.pairingExpiresAt !== undefined ? { pairingExpiresAt: info.pairingExpiresAt } : {}),
+      });
+    },
+    onStatusChange: status => {
+      state.remoteModal?.update({ transportMode: status.mode });
+    },
+  });
+  return session;
+}
+
 async function openRemotePairingModal() {
   try {
     const token = await authService.getAccessToken().catch(() => null);
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = `Bearer ${token}`;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const [netRes, session, { createRemoteConnectModal }, { normalizeBackendOrigin }] = await Promise.all([
+      fetch(`${state.remoteBackendOrigin}/api/remote/network`, { headers }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+      ensureHostRemoteSession(),
+      import('./components/remote-connect-modal.js'),
+      import('./services/remote-transport.js'),
+    ]);
 
-    const res = await fetch('/api/remote/sessions', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        state: {
-          ...presentationMgr.getState(),
-          totalElapsedSec: presentationMgr.getTimers().totalElapsedSec,
-        },
-      }),
-    });
-    const session = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(session.error || 'Remote session endpoint unavailable.');
-    closeRemoteSession();
-    state.remoteHostSession = session;
-
-    const evtSource = new EventSource(
-      `/api/remote/events?sessionId=${encodeURIComponent(session.sessionId)}&token=${encodeURIComponent(session.hostToken)}`
-    );
-    evtSource.onmessage = async event => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'command' && msg.command) {
-          if (msg.command.type === 'SLIDEPILOT_LASER') {
-            presentationMgr.sendLaser({ ...msg.command, pxSize: 16 });
-            presenterConsole?.updateTools({ laser: { ...msg.command, pxSize: 16 } });
-          } else if (msg.command.type === 'SLIDEPILOT_SPOTLIGHT') {
-            await ensureToolsLoaded();
-            spotlightCtrl.toggle(Boolean(msg.command.active));
-            if (msg.command.active) spotlightCtrl.move(msg.command.x ?? 0.5, msg.command.y ?? 0.5);
-          } else {
-            presentationMgr.sendAction(msg.command);
+    state.remoteModal?.close?.();
+    state.remoteModal = createRemoteConnectModal({
+      networkInfo: netRes,
+      initialSession: session,
+      initialMode: state.remoteConnectionMode,
+      onRegenerateCode: () => state.remoteTransport?.regenerateCode(),
+      onApproveDevice: (deviceId, approved) => state.remoteTransport?.approveDevice(deviceId, approved),
+      onDisconnectDevice: deviceId => state.remoteTransport?.disconnectDevice(deviceId),
+      onDisconnectAll: () => state.remoteTransport?.disconnectAll(),
+      onToggleRemote: enabled => state.remoteTransport?.toggleRemote(enabled),
+      onEndSession: async () => {
+        await closeRemoteSession();
+        showToast('Remote session ended and all devices disconnected.');
+      },
+      onModeChange: async (mode, customUrl) => {
+        state.remoteConnectionMode = mode;
+        if (mode === 'internet' && customUrl) {
+          try {
+            const normalized = normalizeBackendOrigin(customUrl);
+            if (normalized !== state.remoteBackendOrigin) {
+              await closeRemoteSession();
+              state.remoteBackendOrigin = normalized;
+              const nextSess = await ensureHostRemoteSession(normalized);
+              state.remoteModal?.update({
+                pairingCode: nextSess.pairingCode,
+                pairingExpiresAt: nextSess.pairingExpiresAt,
+              });
+            }
+          } catch (err) {
+            showToast(err.message, { type: 'error' });
           }
+        } else if (mode === 'local' && state.remoteBackendOrigin !== window.location.origin) {
+          await closeRemoteSession();
+          state.remoteBackendOrigin = window.location.origin;
+          const nextSess = await ensureHostRemoteSession(window.location.origin);
+          state.remoteModal?.update({
+            pairingCode: nextSess.pairingCode,
+            pairingExpiresAt: nextSess.pairingExpiresAt,
+          });
         }
-      } catch {}
-    };
-    state.remoteEventSource = evtSource;
-
-    const remoteUrl = `${window.location.origin}/remote.html?code=${session.pairingCode}`;
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    backdrop.innerHTML = `
-      <div class="modal-dialog">
-        <div class="modal-header">
-          <h3>Mobile Remote Controller</h3>
-          <button class="btn btn-ghost btn-icon" type="button" data-close>×</button>
-        </div>
-        <p style="color:var(--text-secondary);font-size:13px;margin:0 0 12px;">
-          Open <code>/remote.html</code> on your phone or in another tab and enter this 6-digit pairing code:
-        </p>
-        <div style="text-align:center;padding:16px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border-strong);font-family:var(--font-mono);font-size:30px;font-weight:800;letter-spacing:0.18em;">
-          ${escapeHtml(session.pairingCode)}
-        </div>
-        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
-          <input class="input" type="text" readonly value="${escapeHtml(remoteUrl)}" />
-          <button class="btn btn-sm" type="button" data-copy-url>Copy</button>
-          <a class="btn btn-primary btn-sm" href="${escapeHtml(remoteUrl)}" target="_blank" rel="noopener">Open</a>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-primary" type="button" data-close>Done</button>
-        </div>
-      </div>
-    `;
-    const close = () => backdrop.remove();
-    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
-    backdrop.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', close));
-    backdrop.querySelector('[data-copy-url]').addEventListener('click', async () => {
-      await navigator.clipboard?.writeText(remoteUrl).catch(() => {});
-      showToast('Remote URL copied.', { type: 'success' });
+      },
+      onClose: () => {
+        state.remoteModal = null;
+      },
     });
-    document.body.appendChild(backdrop);
   } catch (err) {
-    showToast(err.message || 'Start the API server (npm run dev) to pair a mobile remote.', { type: 'warning' });
+    showToast(err.message || 'Start the API server (npm run dev) to connect a smartphone.', { type: 'warning' });
   }
 }
 
-async function pushRemoteState(slideState, timers) {
-  const session = state.remoteHostSession;
-  if (!session) return;
-  try {
-    await fetch('/api/remote/state', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.hostToken}`,
-      },
-      body: JSON.stringify({
-        sessionId: session.sessionId,
-        state: {
-          current: slideState.current,
-          total: slideState.total,
-          title: slideState.title,
-          paused: slideState.paused,
-          totalElapsedSec: timers?.totalElapsedSec || 0,
-        },
-      }),
-    });
-  } catch {}
+function pushRemoteState(slideState, timers) {
+  if (!state.remoteHostSession || !state.remoteTransport) return;
+  state.remoteTransport.sendState(buildRemoteHostState(slideState, timers));
 }
 
-function closeRemoteSession() {
-  state.remoteEventSource?.close?.();
-  state.remoteEventSource = null;
+async function closeRemoteSession() {
+  state.remoteModal?.close?.();
+  state.remoteModal = null;
+  if (state.remoteTransport) {
+    await state.remoteTransport.endSession().catch(() => {});
+  }
+  state.remoteTransport = null;
   state.remoteHostSession = null;
+  presenterConsole?.setRemoteStatus(0, 0);
 }
 
 // --- Lazy-Loaded View Renderer ---

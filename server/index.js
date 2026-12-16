@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
+import { extname, normalize, resolve } from 'node:path';
 import { getServerConfig } from './config.js';
 import { createProviderRegistry } from './providers/provider-registry.js';
 import {
@@ -10,6 +12,8 @@ import {
   generateSpeakerNotes,
 } from './services/ai-copilot-service.js';
 import { createRemoteSessionService } from './services/remote-session-service.js';
+import { attachRemoteWebSocketServer } from './ws/remote-ws.js';
+import { getLocalNetworkAddresses, isAllowedSlidePilotOrigin } from './utils/network.js';
 import { authenticateApiRequest, createSupabaseJwtVerifier, readBearerToken } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import {
@@ -24,12 +28,23 @@ import {
   validateSpeakerNotesBody,
 } from './middleware/validation.js';
 
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+};
+
 export function createApiServer({
   config = getServerConfig(),
   registry = createProviderRegistry(config),
   remoteService = createRemoteSessionService(),
   authVerifier = undefined,
   rateLimiter = createRateLimiter({ defaultWindowMs: config?.security?.rateLimit?.windowMs || 60_000 }),
+  networkProvider = getLocalNetworkAddresses,
 } = {}) {
   const securityCfg = config.security || {};
   const resolvedVerifier =
@@ -38,26 +53,36 @@ export function createApiServer({
       : config.supabase?.configured
         ? createSupabaseJwtVerifier({ url: config.supabase.url, anonKey: config.supabase.anonKey })
         : null;
-  const requireAuth = Boolean(securityCfg.requireAuth || resolvedVerifier);
+  const requireAuth = Boolean(securityCfg.requireAuth);
   const allowedOrigins = securityCfg.allowedOrigins || [
     'http://127.0.0.1:5173',
     'http://localhost:5173',
     'http://127.0.0.1:4173',
     'http://localhost:4173',
+    'http://127.0.0.1:8787',
+    'http://localhost:8787',
   ];
   const rateLimits = securityCfg.rateLimit || {
     windowMs: 60_000,
     aiMax: 40,
     remoteCreateMax: 12,
     remotePairMax: 15,
+    remotePairFailMax: 8,
   };
 
+  const rootDir = resolve(import.meta.dirname, '..');
+  const distDir = resolve(rootDir, 'dist');
+
+  function clientIp(req) {
+    return req.socket?.remoteAddress || 'unknown';
+  }
+
   function clientKey(req, user) {
-    const ip = req.socket?.remoteAddress || 'unknown';
+    const ip = clientIp(req);
     return user?.id ? `${user.id}:${ip}` : ip;
   }
 
-  function enforceRateLimit(req, res, bucket, max, user) {
+  function enforceRateLimit(req, res, bucket, max, user = null) {
     const check = rateLimiter.check({
       bucket,
       key: clientKey(req, user),
@@ -89,11 +114,54 @@ export function createApiServer({
     return auth;
   }
 
+  function serveRemoteStaticAsset(req, res, pathname) {
+    // Only expose remote.html, logo, and built /assets/* needed by the mobile remote UI
+    let relPath = null;
+    if (pathname === '/remote' || pathname === '/remote/' || pathname === '/remote.html') {
+      relPath = 'remote.html';
+    } else if (pathname === '/slidepilotai-logo.svg') {
+      relPath = 'slidepilotai-logo.svg';
+    } else if (pathname.startsWith('/assets/')) {
+      relPath = pathname.slice(1);
+    }
+    if (!relPath) return false;
+
+    const cleanRel = normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+    const distFile = resolve(distDir, cleanRel);
+    if (distFile.startsWith(distDir) && existsSync(distFile)) {
+      const ext = extname(distFile).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      res.end(readFileSync(distFile));
+      return true;
+    }
+
+    if (relPath === 'slidepilotai-logo.svg') {
+      const rootLogo = resolve(rootDir, 'slidepilotai-logo.svg');
+      if (existsSync(rootLogo)) {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+        res.end(readFileSync(rootLogo));
+        return true;
+      }
+    }
+
+    if (relPath === 'remote.html') {
+      // In dev when dist/ isn't built, redirect to Vite dev server on same host
+      const rawHost = String(req.headers.host || '127.0.0.1:8787').split(':')[0];
+      const vitePort = config.vitePort || 5173;
+      res.writeHead(302, { Location: `http://${rawHost}:${vitePort}/remote.html` });
+      res.end();
+      return true;
+    }
+
+    return false;
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
 
     try {
-      const cors = applyCorsAndCheckOrigin(req, res, allowedOrigins);
+      const net = networkProvider();
+      const cors = applyCorsAndCheckOrigin(req, res, allowedOrigins, net.lanIps || []);
       if (!cors.ok) {
         return sendJson(res, cors.status, { error: cors.error, code: cors.code });
       }
@@ -104,12 +172,18 @@ export function createApiServer({
         return;
       }
 
+      // Remote static routes on API port (:8787/remote)
+      if (req.method === 'GET' && serveRemoteStaticAsset(req, res, url.pathname)) {
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return sendJson(res, 200, {
           ok: true,
           service: 'slidepilot-api',
           version: '3.0.0',
           authRequired: requireAuth,
+          remoteLanEnabled: config.remoteLan?.enabled !== false,
           ai: registry.getStatus(),
         });
       }
@@ -128,7 +202,7 @@ export function createApiServer({
         }
       }
 
-      // --- Protected AI Endpoints ---
+      // --- Protected AI Endpoints (Host/Authenticated only) ---
       if (req.method === 'POST' && url.pathname === '/api/ai/chat') {
         const auth = await requireProtectedUser(req, res);
         if (!auth) return;
@@ -238,13 +312,9 @@ export function createApiServer({
           });
         }
 
-        // Backward-compatible path for lightweight mock registries in tests
         const provider = registry.getProvider(body.provider);
         if (!provider.isConfigured()) {
-          return sendJson(res, 503, {
-            error: 'AI provider is not configured.',
-            code: 'AI_NOT_CONFIGURED',
-          });
+          return sendJson(res, 503, { error: 'AI provider is not configured.', code: 'AI_NOT_CONFIGURED' });
         }
         const systemInstruction = buildCopilotSystemInstruction(body.context, {
           style: body.style,
@@ -338,28 +408,122 @@ export function createApiServer({
         return sendJson(res, 200, { suggestions: result, provider: provider.id, model: provider.model });
       }
 
-      // --- Mobile Remote Controller Session Endpoints ---
+      // --- Smartphone Remote Control Endpoints ---
+      if (req.method === 'GET' && url.pathname === '/api/remote/network') {
+        const auth = await requireProtectedUser(req, res);
+        if (!auth) return;
+        const apiPort = server.address()?.port || config.port || 8787;
+        const vitePort = config.vitePort || 5173;
+        const primaryIp = net.primaryLanIp;
+        return sendJson(res, 200, {
+          remoteLanEnabled: config.remoteLan?.enabled !== false,
+          primaryLanIp: primaryIp,
+          lanIps: net.lanIps,
+          apiPort,
+          vitePort,
+          publicRemoteUrl: config.remoteLan?.publicRemoteUrl || '',
+          localUrls: net.lanIps.map(ip => ({
+            ip,
+            devUrl: `http://${ip}:${vitePort}/remote`,
+            apiUrl: `http://${ip}:${apiPort}/remote`,
+          })),
+        });
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/remote/sessions') {
         const auth = await requireProtectedUser(req, res);
         if (!auth) return;
         if (!enforceRateLimit(req, res, 'remote-create', rateLimits.remoteCreateMax, auth.user)) return;
 
-        const body = await readValidatedJsonBody(req, { maxBytes: 64 * 1024 });
-        const session = remoteService.createSession(body.state || {}, { hostUserId: auth.user.id });
+        const body = await readValidatedJsonBody(req, { maxBytes: 256 * 1024 });
+        const session = remoteService.createSession(body.state || {}, {
+          hostUserId: auth.user.id,
+          requireApproval: body.requireApproval !== false,
+        });
         return sendJson(res, 201, session);
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/remote/code') {
+        const body = await readValidatedJsonBody(req, { maxBytes: 16 * 1024 });
+        const token = readBearerToken(req);
+        const regen = remoteService.regeneratePairingCode(body.sessionId, token);
+        if (!regen) return sendJson(res, 401, { error: 'Unauthorized host session.' });
+        return sendJson(res, 200, regen);
       }
 
       if (req.method === 'POST' && url.pathname === '/api/remote/pair') {
         if (!enforceRateLimit(req, res, 'remote-pair', rateLimits.remotePairMax)) return;
         const body = validateRemotePairBody(await readValidatedJsonBody(req, { maxBytes: 16 * 1024 }));
-        const paired = remoteService.pairWithCode(body.pairingCode);
-        if (!paired) return sendJson(res, 404, { error: 'Invalid or expired pairing code.' });
+        const paired = remoteService.pairWithCode(body.pairingCode, {
+          deviceName: body.deviceName,
+          userAgent: req.headers['user-agent'] || '',
+        });
+        if (!paired.ok) {
+          // Enforce stricter rate limit on incorrect/expired pairing attempts
+          const failCheck = rateLimiter.check({
+            bucket: 'remote-pair-fail',
+            key: clientIp(req),
+            max: rateLimits.remotePairFailMax || 8,
+            windowMs: rateLimits.windowMs,
+          });
+          if (!failCheck.allowed) {
+            res.setHeader('Retry-After', String(failCheck.resetAfterSec));
+            return sendJson(res, 429, {
+              error: 'Too many invalid pairing attempts. Wait before trying again.',
+              code: 'RATE_LIMIT_EXCEEDED',
+              retryAfterSec: failCheck.resetAfterSec,
+            });
+          }
+          return sendJson(res, paired.status, { error: paired.error, code: paired.code });
+        }
         return sendJson(res, 200, paired);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/remote/devices') {
+        const sessionId = url.searchParams.get('sessionId');
+        const token = readBearerToken(req);
+        const info = remoteService.listDevices(sessionId, token);
+        if (!info) return sendJson(res, 401, { error: 'Unauthorized host session.' });
+        return sendJson(res, 200, info);
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/remote/devices/approve') {
+        const body = await readValidatedJsonBody(req, { maxBytes: 16 * 1024 });
+        const token = readBearerToken(req);
+        const resDevice = remoteService.approveDevice(body.sessionId, token, body.deviceId, body.approved !== false);
+        if (!resDevice) return sendJson(res, 401, { error: 'Unauthorized host session or unknown device.' });
+        return sendJson(res, 200, resDevice);
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/remote/devices/disconnect') {
+        const body = await readValidatedJsonBody(req, { maxBytes: 16 * 1024 });
+        const token = readBearerToken(req);
+        const ok = body.all
+          ? remoteService.disconnectAllDevices(body.sessionId, token)
+          : remoteService.disconnectDevice(body.sessionId, token, body.deviceId);
+        if (!ok) return sendJson(res, 401, { error: 'Unauthorized host session or unknown device.' });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/remote/toggle') {
+        const body = await readValidatedJsonBody(req, { maxBytes: 16 * 1024 });
+        const token = readBearerToken(req);
+        const resToggle = remoteService.setRemoteEnabled(body.sessionId, token, body.enabled);
+        if (!resToggle) return sendJson(res, 401, { error: 'Unauthorized host session.' });
+        return sendJson(res, 200, resToggle);
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/remote/end') {
+        const body = await readValidatedJsonBody(req, { maxBytes: 16 * 1024 });
+        const token = readBearerToken(req);
+        const ok = remoteService.endSession(body.sessionId, token);
+        if (!ok) return sendJson(res, 401, { error: 'Unauthorized host session.' });
+        return sendJson(res, 200, { ok: true });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/remote/events') {
         const sessionId = url.searchParams.get('sessionId');
-        const token = url.searchParams.get('token');
+        const token = readBearerToken(req) || url.searchParams.get('token') || '';
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -376,7 +540,7 @@ export function createApiServer({
       }
 
       if (req.method === 'POST' && url.pathname === '/api/remote/state') {
-        const body = await readValidatedJsonBody(req, { maxBytes: 32 * 1024 });
+        const body = await readValidatedJsonBody(req, { maxBytes: 512 * 1024 });
         const token = readBearerToken(req);
         const state = remoteService.updateHostState(body.sessionId, token, body.state || {});
         if (!state) return sendJson(res, 401, { error: 'Unauthorized session state update.' });
@@ -386,15 +550,17 @@ export function createApiServer({
       if (req.method === 'GET' && url.pathname === '/api/remote/state') {
         const sessionId = url.searchParams.get('sessionId');
         const token = readBearerToken(req);
-        const state = remoteService.getSessionState(sessionId, token);
-        if (!state) return sendJson(res, 401, { error: 'Unauthorized or expired session.' });
-        return sendJson(res, 200, { state });
+        const result = remoteService.getSessionState(sessionId, token);
+        if (!result) return sendJson(res, 401, { error: 'Unauthorized or expired session.' });
+        return sendJson(res, 200, result);
       }
 
       if (req.method === 'POST' && url.pathname === '/api/remote/command') {
         const body = await readValidatedJsonBody(req, { maxBytes: 32 * 1024 });
         const token = readBearerToken(req);
-        const result = remoteService.dispatchRemoteCommand(body.sessionId, token, body.command);
+        const result = remoteService.dispatchRemoteCommand(body.sessionId, token, body.command, {
+          commandId: body.commandId || null,
+        });
         if (!result.ok) return sendJson(res, result.status, { error: result.error });
         return sendJson(res, 200, result);
       }
@@ -407,6 +573,14 @@ export function createApiServer({
         ...(error?.code ? { code: error.code } : {}),
       });
     }
+  });
+
+  attachRemoteWebSocketServer(server, {
+    remoteService,
+    isOriginAllowed: origin => {
+      const net = networkProvider();
+      return isAllowedSlidePilotOrigin(origin, { allowedOrigins, lanIps: net.lanIps || [] });
+    },
   });
 
   return server;
@@ -437,9 +611,12 @@ const isDirectRun = process.argv[1] && import.meta.url.endsWith(process.argv[1].
 if (isDirectRun) {
   const config = getServerConfig();
   const server = createApiServer({ config });
-  server.listen(config.port, config.host || '127.0.0.1', () => {
+  const listenHost = config.host || '0.0.0.0';
+  server.listen(config.port, listenHost, () => {
+    const net = getLocalNetworkAddresses();
+    const lanMsg = net.primaryLanIp ? ` | LAN: http://${net.primaryLanIp}:${config.port}/remote` : '';
     console.log(
-      `[SlidePilot API v3.0] Listening on http://${config.host || '127.0.0.1'}:${config.port} (priority: ${config.aiPriority.join(' -> ')}, auth: ${config.security.requireAuth ? 'jwt' : 'local-loopback'})`
+      `[SlidePilot API v3.0] Listening on http://${listenHost}:${config.port}${lanMsg} (priority: ${config.aiPriority.join(' -> ')}, auth: ${config.security.requireAuth ? 'jwt' : 'local-loopback'})`
     );
   });
 }

@@ -7,9 +7,9 @@
 | `npm test` | All Node.js unit & integration tests (`tests/unit/*.test.mjs`, `tests/integration/*.test.mjs`) | No |
 | `npm run test:unit` | Unit tests only | No |
 | `npm run test:integration` | API server, security middleware, and window-bridge integration tests | No |
-| `npm run test:e2e:local` | Playwright browser E2E for Local Mode (`tests/e2e/app.spec.mjs`) | No |
+| `npm run test:e2e:local` | Playwright browser E2E for Local Mode and Smartphone Remote (`tests/e2e/app.spec.mjs`, `tests/e2e/remote.spec.mjs`) | No |
 | `npm run test:e2e:cloud` | Live Supabase Auth & protected API E2E (`tests/e2e/supabase-live.spec.mjs`) | Yes (`E2E_*` env vars) |
-| `npm run test:e2e` | Runs both E2E specs (skips cloud spec cleanly when `E2E_*` vars are unset) | Optional |
+| `npm run test:e2e` | Runs all E2E specs (skips cloud spec cleanly when `E2E_*` vars are unset) | Optional |
 
 ## Suite Breakdown
 
@@ -25,6 +25,7 @@
 ### 2. Integration & Security Tests (`tests/integration/`)
 - `api-server.test.mjs`: `/api/ai/status` secret hygiene, SSE streaming chat, AI voice intent, and mobile remote pairing.
 - `security.test.mjs`: Missing/invalid/expired/valid JWT checks (`401`/`200`), disallowed CORS origins (`403`), Content-Type enforcement (`415`), payload validation (`400`), sliding-window rate limiting (`429`), remote session expiration & command bounds, and `Ollama -> Gemini -> Groq -> OpenRouter` fallback + paid OpenRouter model rejection.
+- `remote-control.test.mjs`: Secure pairing code generation, invalid/expired/reused pairing codes (`404`/`410`), failed-attempt rate limiting, WebSocket `/ws/remote` bidirectional sync, reconnection, command deduplication, multi-device management, LAN discovery/CORS checks, and Internet Mode HTTPS enforcement.
 - `window-bridge.test.mjs`: `postMessage` origin verification and projector lifecycle sync.
 
 ### 3. Live Supabase E2E Setup (`tests/e2e/supabase-live.spec.mjs`)

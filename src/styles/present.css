@@ -196,6 +196,24 @@ body.fullscreen .projector-overlays {
   color: #d5deef;
 }
 
+.screen-blank-overlay {
+  position: fixed;
+  z-index: 7;
+  inset: 54px 0 0;
+}
+
+.screen-blank-overlay.mode-black {
+  background: #000000;
+}
+
+.screen-blank-overlay.mode-white {
+  background: #ffffff;
+}
+
+body.fullscreen .screen-blank-overlay {
+  inset: 0;
+}
+
 .slide-controls {
   position: fixed;
   z-index: 5;

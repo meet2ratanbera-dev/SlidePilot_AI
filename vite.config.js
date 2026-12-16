@@ -1,23 +1,52 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 
+const remoteLanEnabled = process.env.REMOTE_LAN_ENABLED !== 'false';
+
+function remoteShortUrlPlugin() {
+  return {
+    name: 'slidepilot-remote-rewrite',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === '/remote' || req.url === '/remote/') {
+          req.url = '/remote.html';
+        } else if (req.url?.startsWith('/remote?')) {
+          req.url = req.url.replace('/remote?', '/remote.html?');
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [remoteShortUrlPlugin()],
   server: {
-    host: '127.0.0.1',
-    port: 5173,
+    host: remoteLanEnabled ? true : '127.0.0.1',
+    port: Number(process.env.VITE_PORT || 5173),
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },
+      '/ws': {
+        target: 'ws://127.0.0.1:8787',
+        ws: true,
+        changeOrigin: true,
+      },
     },
   },
   preview: {
-    host: '127.0.0.1',
+    host: remoteLanEnabled ? true : '127.0.0.1',
     port: 4173,
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+      },
+      '/ws': {
+        target: 'ws://127.0.0.1:8787',
+        ws: true,
         changeOrigin: true,
       },
     },

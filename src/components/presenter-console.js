@@ -33,7 +33,7 @@ export function createPresenterConsoleView(container, callbacks) {
               <input id="pcTargetMinutes" type="number" min="0" max="240" value="0" style="width:46px;background:transparent;border:0;outline:none;text-align:center;" />
             </label>
             <button class="btn btn-sm" id="pcToggleTimerBtn" type="button">Pause timer</button>
-            <button class="btn btn-sm" id="pcRemoteBtn" type="button" title="Pair smartphone remote">📱 Remote</button>
+            <button class="btn btn-sm" id="pcRemoteBtn" type="button" title="Pair smartphone remote">📱 Connect Smartphone</button>
             <button class="btn btn-danger btn-sm" id="pcEndBtn" type="button">End presentation</button>
           </div>
         </div>
@@ -470,6 +470,20 @@ export function createPresenterConsoleView(container, callbacks) {
     },
     toggleOverviewExternal() {
       container.querySelector('#pcOverviewBtn')?.click();
+    },
+    setRemoteStatus(connectedCount = 0, pendingCount = 0) {
+      const btn = container.querySelector('#pcRemoteBtn');
+      if (!btn) return;
+      if (pendingCount > 0) {
+        btn.textContent = `📱 Approve Phone (${pendingCount})`;
+        btn.classList.add('btn-primary');
+      } else if (connectedCount > 0) {
+        btn.textContent = `📱 Smartphone (${connectedCount})`;
+        btn.classList.add('btn-primary');
+      } else {
+        btn.textContent = '📱 Connect Smartphone';
+        btn.classList.remove('btn-primary');
+      }
     },
   };
 }

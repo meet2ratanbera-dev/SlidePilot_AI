@@ -19,6 +19,7 @@ export function createPresentationManager({
     title: '',
     notes: '',
     paused: false,
+    screenMode: 'normal',
   };
 
   // Timer state
@@ -150,7 +151,7 @@ export function createPresentationManager({
     timerPaused = false;
     warningSent80 = false;
     warningSent100 = false;
-    currentState = { current: 1, total: 0, title: file.name, notes: '', paused: false };
+    currentState = { current: 1, total: 0, title: file.name, notes: '', paused: false, screenMode: 'normal' };
     startTimerLoop();
 
     if ('getScreenDetails' in window) {
@@ -219,6 +220,12 @@ export function createPresentationManager({
     focusImage: page => postToProjector({ type: MESSAGE_TYPES.FOCUS_IMAGE, page }),
     findSlide: query => postToProjector({ type: MESSAGE_TYPES.FIND_SLIDE, query }),
     setPaused: paused => postToProjector({ type: MESSAGE_TYPES.PAUSE, paused }),
+    setScreenMode: mode => {
+      const cleanMode = ['black', 'white'].includes(mode) ? mode : 'normal';
+      currentState.screenMode = cleanMode;
+      postToProjector({ type: MESSAGE_TYPES.SCREEN_MODE, mode: cleanMode });
+      onStateChange?.({ ...currentState });
+    },
     sendLaser: laserState => postToProjector({ type: MESSAGE_TYPES.LASER, ...laserState }),
     sendAnnotation: annotationState => postToProjector({ type: MESSAGE_TYPES.ANNOTATION, ...annotationState }),
     sendSpotlight: spotlightState => postToProjector({ type: MESSAGE_TYPES.SPOTLIGHT, ...spotlightState }),

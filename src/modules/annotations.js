@@ -80,7 +80,7 @@ export function createAnnotationController(onChange) {
         return;
       }
       if (!state.draftStroke) return;
-      if (state.draftStroke.tool === 'freehand') {
+      if (state.draftStroke.tool === 'freehand' || state.draftStroke.tool === 'highlighter') {
         state.draftStroke.points.push({ x: nx, y: ny });
       } else {
         state.draftStroke.points = [state.draftStroke.points[0], { x: nx, y: ny }];

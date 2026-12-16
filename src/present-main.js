@@ -128,6 +128,22 @@ window.addEventListener('message', async event => {
     postToOpener({ type: MESSAGE_TYPES.PAUSED, paused: Boolean(data.paused) });
     return;
   }
+  if (data.type === MESSAGE_TYPES.SCREEN_MODE) {
+    const overlay = document.querySelector('#screenBlankOverlay');
+    if (overlay) {
+      overlay.classList.remove('mode-black', 'mode-white');
+      if (data.mode === 'black') {
+        overlay.classList.add('mode-black');
+        overlay.classList.remove('hidden');
+      } else if (data.mode === 'white') {
+        overlay.classList.add('mode-white');
+        overlay.classList.remove('hidden');
+      } else {
+        overlay.classList.add('hidden');
+      }
+    }
+    return;
+  }
   if (data.type === MESSAGE_TYPES.NAV) {
     await moveSlide(data.delta);
     return;

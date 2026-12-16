@@ -40,10 +40,16 @@ export function getServerConfig() {
     ''
   ).trim();
   const supabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+  const remoteLanEnabled = process.env.REMOTE_LAN_ENABLED !== 'false';
 
   return {
     port: Number(process.env.API_PORT || 8787),
-    host: process.env.API_HOST || '127.0.0.1',
+    host: process.env.API_HOST || (remoteLanEnabled ? '0.0.0.0' : '127.0.0.1'),
+    vitePort: Number(process.env.VITE_PORT || 5173),
+    remoteLan: {
+      enabled: remoteLanEnabled,
+      publicRemoteUrl: (process.env.REMOTE_PUBLIC_URL || '').trim(),
+    },
     aiProvider: (process.env.AI_PROVIDER || 'ollama').toLowerCase(),
     aiPriority: parseCsvList(
       process.env.AI_PROVIDER_PRIORITY,
@@ -55,19 +61,22 @@ export function getServerConfig() {
       configured: supabaseConfigured,
     },
     security: {
-      requireAuth: process.env.REQUIRE_API_AUTH === 'true' ? true : supabaseConfigured,
+      requireAuth: process.env.REQUIRE_API_AUTH === 'true',
       allowLocalLoopbackWithoutSupabase: process.env.ALLOW_LOCAL_MODE_API !== 'false',
       allowedOrigins: parseCsvList(process.env.ALLOWED_ORIGINS, [
         'http://127.0.0.1:5173',
         'http://localhost:5173',
         'http://127.0.0.1:4173',
         'http://localhost:4173',
+        'http://127.0.0.1:8787',
+        'http://localhost:8787',
       ]),
       rateLimit: {
         windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
         aiMax: Number(process.env.RATE_LIMIT_AI_MAX || 40),
         remoteCreateMax: Number(process.env.RATE_LIMIT_REMOTE_CREATE_MAX || 12),
         remotePairMax: Number(process.env.RATE_LIMIT_REMOTE_PAIR_MAX || 15),
+        remotePairFailMax: Number(process.env.RATE_LIMIT_REMOTE_PAIR_FAIL_MAX || 8),
       },
     },
     gemini: {

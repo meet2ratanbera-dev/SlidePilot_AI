@@ -102,11 +102,33 @@ test('Mobile remote session pairing enforces bearer tokens and allowed commands'
     const pairRes = await fetch(`${baseUrl}/api/remote/pair`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pairingCode: hostSession.pairingCode }),
+      body: JSON.stringify({ pairingCode: hostSession.pairingCode, deviceName: 'Test Phone' }),
     });
     assert.equal(pairRes.status, 200);
     const paired = await pairRes.json();
-    assert.equal(paired.state.current, 2);
+    assert.equal(paired.status, 'pending');
+
+    // Pending device cannot send commands until presenter approves
+    const pendingCmd = await fetch(`${baseUrl}/api/remote/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paired.remoteToken}` },
+      body: JSON.stringify({ sessionId: paired.sessionId, command: { type: 'SLIDEPILOT_NAV', delta: 1 } }),
+    });
+    assert.equal(pendingCmd.status, 403);
+
+    // Presenter approves device
+    const approveRes = await fetch(`${baseUrl}/api/remote/devices/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hostSession.hostToken}` },
+      body: JSON.stringify({ sessionId: paired.sessionId, deviceId: paired.deviceId, approved: true }),
+    });
+    assert.equal(approveRes.status, 200);
+
+    const stateRes = await fetch(`${baseUrl}/api/remote/state?sessionId=${paired.sessionId}`, {
+      headers: { Authorization: `Bearer ${paired.remoteToken}` },
+    });
+    assert.equal(stateRes.status, 200);
+    assert.equal((await stateRes.json()).state.current, 2);
 
     const badAuth = await fetch(`${baseUrl}/api/remote/command`, {
       method: 'POST',

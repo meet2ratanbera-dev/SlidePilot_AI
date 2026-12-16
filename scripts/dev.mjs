@@ -9,7 +9,8 @@ const apiProc = spawn(process.execPath, [resolve(root, 'server/index.js')], {
 });
 
 const viteBin = resolve(root, 'node_modules/vite/bin/vite.js');
-const viteProc = spawn(process.execPath, [viteBin, '--host', '127.0.0.1'], {
+const viteArgs = process.env.REMOTE_LAN_ENABLED === 'false' ? ['--host', '127.0.0.1'] : ['--host'];
+const viteProc = spawn(process.execPath, [viteBin, ...viteArgs], {
   cwd: root,
   stdio: 'inherit',
   env: process.env,
