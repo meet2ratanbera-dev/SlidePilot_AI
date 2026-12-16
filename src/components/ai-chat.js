@@ -1,4 +1,4 @@
-import { AI_QUICK_ACTIONS } from '../utils/constants.js';
+import { AI_QUICK_ACTIONS, VOICE_LANGUAGES } from '../utils/constants.js';
 import { escapeHtml, renderSafeMarkdown } from '../utils/helpers.js';
 
 export function renderAiChatView(container, {
@@ -9,11 +9,17 @@ export function renderAiChatView(container, {
   messages = [],
   aiStatus = { configured: false, activeProvider: 'ollama', activeModel: 'llama3.2', providers: [] },
   selectedProvider = 'auto',
+  voiceState = { enabled: false, listening: false, processing: false, language: 'en-IN', status: '', fallbackNotice: '' },
+  nluDebugMode = false,
+  lastNluDebug = null,
   isSending = false,
   lastError = '',
   onSelectDeck,
   onChangeSlide,
   onSelectProvider,
+  onSelectLanguage,
+  onToggleVoice,
+  onToggleNluDebug,
   onSendPrompt,
   onRegenerateLast,
   onClearChat,
@@ -24,14 +30,20 @@ export function renderAiChatView(container, {
   const providers = aiStatus.providers || [];
   const lastAssistantIdx = [...messages].reverse().findIndex(m => m.role === 'assistant' && !m.streaming);
   const lastAssistantId = lastAssistantIdx >= 0 ? messages[messages.length - 1 - lastAssistantIdx]?.id : null;
+  const activeLangCode = voiceState?.language || 'en-IN';
 
   container.innerHTML = `
     <div class="page-header">
       <div>
-        <h2>AI Presentation Copilot</h2>
-        <p>Free-first slide intelligence with BM25 retrieval, multimodal diagram checks, and local extractive fallback.</p>
+        <h2>AI Presentation Copilot &amp; Conversational NLU</h2>
+        <p>Natural-language voice &amp; chat assistant supporting English, Hindi, Bengali, Hinglish, multi-step slide actions, and context memory.</p>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <select class="select" id="aiLangSelect" style="width:auto;padding:6px 10px;" aria-label="Conversational language">
+          ${VOICE_LANGUAGES.map(l => `
+            <option value="${escapeHtml(l.code)}" ${activeLangCode === l.code ? 'selected' : ''}>${escapeHtml(l.short)} · ${escapeHtml(l.label)}</option>
+          `).join('')}
+        </select>
         <select class="select" id="aiProviderSelect" style="width:auto;padding:6px 10px;" aria-label="Preferred AI provider">
           <option value="auto" ${selectedProvider === 'auto' ? 'selected' : ''}>Auto Fallback (Ollama → Gemini → Groq → OpenRouter)</option>
           ${providers.map(p => `
@@ -43,24 +55,44 @@ export function renderAiChatView(container, {
         <span class="badge ${aiStatus.configured ? 'badge-success' : 'badge-accent'}">
           ${aiStatus.configured
             ? `● ${escapeHtml(aiStatus.activeProvider)} · ${escapeHtml(aiStatus.activeModel)}`
-            : 'Local Extractive Fallback'}
+            : 'Local NLU + Extractive Fallback'}
         </span>
-        <button class="btn btn-sm" id="aiClearBtn" type="button" ${!messages.length || isSending ? 'disabled' : ''}>Clear chat</button>
+        <button class="btn btn-sm ${nluDebugMode ? 'btn-primary' : ''}" id="aiDebugToggleBtn" type="button" title="Toggle developer NLU confidence inspector">
+          NLU Debug ${nluDebugMode ? 'On' : 'Off'}
+        </button>
+        <button class="btn btn-sm" id="aiClearBtn" type="button" ${!messages.length || isSending ? 'disabled' : ''}>Clear conversation</button>
       </div>
     </div>
 
     ${!aiStatus.configured ? `
-      <div class="card" style="margin-bottom:16px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);">
-        <strong>Running with Local Extractive Fallback</strong>
+      <div class="card" style="margin-bottom:14px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);">
+        <strong>Running Local NLU + Extractive Fallback</strong>
         <p style="margin:6px 0 0;font-size:12px;color:var(--text-secondary);">
-          No live AI model is active yet. Enable local free <strong>Ollama</strong> (<code>OLLAMA_ENABLED=true</code>) or add a free <code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code>, or <code>OPENROUTER_API_KEY</code> in <code>.env</code>. You can still use BM25 slide search &amp; extractive summaries offline.
+          Natural navigation, multi-step slide actions, context memory, and BM25 slide retrieval run offline with zero API keys. Enable free local <strong>Ollama</strong> or add a free key in <code>.env</code> for full generative explanations.
         </p>
       </div>
     ` : ''}
 
+    ${voiceState?.fallbackNotice ? `
+      <div class="card" style="margin-bottom:14px;border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.08);">
+        <strong>Speech Recognition Notice:</strong> <span style="font-size:12.5px;">${escapeHtml(voiceState.fallbackNotice)}</span>
+      </div>
+    ` : ''}
+
     ${lastError ? `
-      <div class="card" style="margin-bottom:16px;border-color:rgba(244,63,94,0.45);background:rgba(244,63,94,0.08);">
+      <div class="card" style="margin-bottom:14px;border-color:rgba(244,63,94,0.45);background:rgba(244,63,94,0.08);">
         <strong>AI Copilot Notice:</strong> <span style="font-size:12.5px;">${escapeHtml(lastError)}</span>
+      </div>
+    ` : ''}
+
+    ${nluDebugMode && lastNluDebug ? `
+      <div class="card" style="margin-bottom:14px;padding:10px 14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px;">
+        <strong>NLU Pipeline:</strong>
+        <span class="badge badge-accent">Intent: ${escapeHtml(lastNluDebug.intent || '—')}</span>
+        <span class="badge">Confidence: ${Math.round((lastNluDebug.confidence || 0) * 100)}%</span>
+        <span class="badge">Language: ${escapeHtml(lastNluDebug.language || 'en-IN')}</span>
+        <span class="badge">Plan: ${escapeHtml(lastNluDebug.planStatus || '—')}</span>
+        <span class="badge">${escapeHtml(lastNluDebug.source || 'local-nlu')} · ${Number(lastNluDebug.latencyMs || 0)}ms</span>
       </div>
     ` : ''}
 
@@ -99,7 +131,7 @@ export function renderAiChatView(container, {
                   : `<div class="ai-markdown">${renderSafeMarkdown(msg.content || (msg.streaming ? 'Thinking…' : ''))}${msg.streaming ? '<span class="typing-cursor">▍</span>' : ''}</div>`
                 }
                 <div class="ai-bubble-meta">
-                  <span>Slide #${msg.slideNumber || 1}${msg.provider ? ` · ${escapeHtml(msg.provider)}` : ''}${msg.visionUsed ? ' · Vision' : ''}</span>
+                  <span>Slide #${msg.slideNumber || 1}${msg.provider ? ` · ${escapeHtml(msg.provider)}` : ''}${msg.visionUsed ? ' · Vision' : ''}${nluDebugMode && msg.nluIntent ? ` · ${escapeHtml(msg.nluIntent)} (${Math.round((msg.nluConfidence || 0) * 100)}%)` : ''}</span>
                   ${msg.role === 'assistant' && !msg.streaming ? `
                     <span style="display:inline-flex;gap:6px;">
                       ${msg.id === lastAssistantId ? `<button class="btn btn-ghost btn-sm" type="button" id="aiRegenerateBtn" style="padding:2px 7px;font-size:11px;" ${isSending ? 'disabled' : ''}>↻ Regenerate</button>` : ''}
@@ -111,15 +143,23 @@ export function renderAiChatView(container, {
             </div>
           `).join('') : `
             <div class="empty-block" style="margin:auto;">
-              <strong>Ask anything about your presentation</strong>
-              <span>Use any of the 11 quick actions above or type a question below. Answers stay grounded in your slide text and speaker notes.</span>
+              <strong>Ask or command SlidePilot AI naturally</strong>
+              <span>Try: “Go to slide 5 and explain it”, “Explain it more simply”, “Give two examples”, “इस स्लाइड को आसान भाषा में समझाओ”, or “এই স্লাইডটা সহজ ভাষায় বুঝিয়ে দাও”.</span>
             </div>
           `}
         </div>
 
+        <div id="aiVoiceStatusStrip" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);">
+          <span>${voiceState?.enabled ? '🎙 Listening…' : voiceState?.processing || isSending ? '⏳ Processing request…' : escapeHtml(voiceState?.status || 'Voice & text use the same NLU pipeline.')}</span>
+          <span>Language: <strong>${escapeHtml(activeLangCode)}</strong></span>
+        </div>
+
         <form class="ai-composer" id="aiChatForm">
-          <textarea class="textarea" id="aiPromptInput" rows="2" placeholder="${activeDeckMeta ? 'Ask AI to explain a slide, simplify technical terms, find concepts, or generate Q&A…' : 'Upload or select a presentation first…'}" ${!activeDeckMeta || isSending ? 'disabled' : ''}></textarea>
-          <button class="btn btn-primary" type="submit" ${!activeDeckMeta || isSending ? 'disabled' : ''}>${isSending ? 'Thinking…' : 'Send →'}</button>
+          <button class="btn ${voiceState?.enabled ? 'btn-danger' : ''}" id="aiMicToggleBtn" type="button" title="Toggle voice input" aria-pressed="${Boolean(voiceState?.enabled)}">
+            ${voiceState?.enabled ? '⏹ Stop Mic' : '🎙 Speak'}
+          </button>
+          <textarea class="textarea" id="aiPromptInput" rows="2" placeholder="${activeDeckMeta ? 'Speak or type naturally in English, Hindi, Bengali, or Hinglish…' : 'Say “next slide” or upload/select a presentation first…'}" ${isSending ? 'disabled' : ''}></textarea>
+          <button class="btn btn-primary" type="submit" ${isSending ? 'disabled' : ''}>${isSending ? 'Thinking…' : 'Send →'}</button>
         </form>
       </section>
 
@@ -142,7 +182,10 @@ export function renderAiChatView(container, {
   const msgBox = container.querySelector('#aiMessagesList');
   if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
 
+  container.querySelector('#aiLangSelect')?.addEventListener('change', e => onSelectLanguage?.(e.target.value));
   container.querySelector('#aiProviderSelect')?.addEventListener('change', e => onSelectProvider?.(e.target.value));
+  container.querySelector('#aiDebugToggleBtn')?.addEventListener('click', () => onToggleNluDebug?.());
+  container.querySelector('#aiMicToggleBtn')?.addEventListener('click', () => onToggleVoice?.());
   container.querySelector('#aiDeckSelect')?.addEventListener('change', e => {
     if (e.target.value) onSelectDeck?.(e.target.value);
   });
@@ -173,7 +216,7 @@ export function renderAiChatView(container, {
     const val = input.value.trim();
     if (!val) return;
     input.value = '';
-    onSendPrompt?.(val, 'chat', false);
+    onSendPrompt?.(val, 'nlu', false);
   });
   input?.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) {

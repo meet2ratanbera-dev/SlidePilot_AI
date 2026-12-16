@@ -109,6 +109,7 @@ export function validateAiChatBody(body) {
     providerPriority: sanitizeProviderPriority(body.providerPriority),
     mode: typeof body.mode === 'string' ? body.mode.slice(0, 40) : 'chat',
     style: typeof body.style === 'string' ? body.style.slice(0, 24) : 'balanced',
+    responseLanguage: typeof body.responseLanguage === 'string' ? body.responseLanguage.slice(0, 24) : '',
     history: Array.isArray(body.history) ? body.history.slice(-10) : [],
   };
 }
@@ -136,6 +137,8 @@ export function validateIntentBody(body) {
   return {
     ...body,
     transcript,
+    language: typeof body.language === 'string' ? body.language.slice(0, 24) : '',
+    recentContext: Array.isArray(body.recentContext) ? body.recentContext.slice(-4) : [],
     provider: sanitizeProviderChoice(body.provider),
     providerPriority: sanitizeProviderPriority(body.providerPriority),
   };

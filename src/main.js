@@ -8,6 +8,9 @@ import { getSupabaseClient } from './services/supabase-client.js';
 import { extractPresentationDeck } from './services/presentation-service.js';
 import { aiService } from './services/ai-service.js';
 import { speakText, stopSpeaking } from './services/speech-service.js';
+import { createConversationManager } from './services/nlu/conversation-manager.js';
+import { createNluEngine } from './services/nlu/nlu-engine.js';
+import { createId } from './utils/helpers.js';
 import { fileManager } from './modules/file-manager.js';
 import { createPresentationManager } from './modules/presentation-manager.js';
 import { createVoiceController } from './modules/voice-controller.js';
@@ -40,6 +43,8 @@ const state = {
   selectedReportId: null,
   aiRecommendations: {},
   accountSetupMode: false,
+  nluDebugMode: false,
+  lastNluDebug: null,
   remoteHostSession: null,
   remoteTransport: null,
   remoteModal: null,
@@ -58,6 +63,7 @@ const hiddenFileInput = document.querySelector('#quickHiddenFileInput');
 
 const aiAssistant = createAiAssistant();
 const analyticsTracker = createAnalyticsTracker();
+const nluConversation = createConversationManager({ maxMessages: 16, storageKey: 'slidepilot-nlu-memory' });
 
 // Lazy-loaded presenter & rehearsal controllers (keeps initial dashboard bundle lean)
 let presenterConsole = null;
@@ -181,6 +187,12 @@ async function ensurePresenterConsoleLoaded() {
 const presentationMgr = createPresentationManager({
   onStateChange: slideState => {
     state.aiSlideNumber = slideState.current;
+    nluConversation.updatePresentationState({
+      currentSlide: slideState.current,
+      totalSlides: slideState.total,
+      currentTopic: state.extractedDeck?.slides?.[slideState.current - 1]?.title || '',
+      isPresenting: true,
+    });
     analyticsTracker.recordSlideVisit(slideState.current, slideState.total);
     presenterConsole?.updateSlideState(slideState, state.customNotesMap);
     annotationCtrl?.syncSlide(slideState.current);
@@ -218,67 +230,144 @@ const presentationMgr = createPresentationManager({
   },
 });
 
+async function executeNluAction(action) {
+  const total = presentationMgr.getState().total || state.extractedDeck?.totalSlides || 0;
+  const current = presentationMgr.isPresenting()
+    ? (presentationMgr.getState().current || 1)
+    : (state.aiSlideNumber || 1);
+
+  if (action.type === 'SLIDEPILOT_START_PRESENT') {
+    if (!presentationMgr.isPresenting() && (state.activeDeckMeta || state.presentations[0])) {
+      await launchPresentation(state.activeDeckMeta?.id || state.presentations[0].id);
+      const st = presentationMgr.getState();
+      return { ok: true, current: st.current, total: st.total, isPresenting: true };
+    }
+    return { ok: presentationMgr.isPresenting(), error: 'Upload a presentation first.' };
+  }
+  if (action.type === 'SLIDEPILOT_END_PRESENT') {
+    if (presentationMgr.isPresenting()) {
+      presentationMgr.endPresentation(true);
+      return { ok: true, current, isPresenting: false };
+    }
+    return { ok: false, error: 'No presentation is currently active.' };
+  }
+  if (action.type === 'SLIDEPILOT_TOGGLE_LASER') {
+    await ensureToolsLoaded();
+    if (annotationCtrl.getState(1).active) annotationCtrl.toggle(false, presentationMgr.getState().current);
+    laserCtrl.toggle();
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_TOGGLE_PEN') {
+    await ensureToolsLoaded();
+    if (laserCtrl.getState().active) laserCtrl.toggle(false);
+    annotationCtrl.toggle(undefined, presentationMgr.getState().current);
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_CLEAR_ANNOTATIONS') {
+    await ensureToolsLoaded();
+    annotationCtrl.clearSlide(presentationMgr.getState().current || 1);
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_TOGGLE_SPOTLIGHT') {
+    await ensureToolsLoaded();
+    spotlightCtrl.toggle();
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_GENERATE_NOTES') {
+    const targetSlide = presentationMgr.isPresenting() ? presentationMgr.getState().current : state.aiSlideNumber;
+    await generateNotesForSlide(targetSlide || 1, action.style || 'short');
+    return { ok: true, current: targetSlide || 1 };
+  }
+  if (action.type === 'SLIDEPILOT_NAV') {
+    const next = Math.max(1, Math.min(total || 1, current + Number(action.delta || 0)));
+    state.aiSlideNumber = next;
+    if (presentationMgr.isPresenting()) presentationMgr.sendAction(action);
+    const title = state.extractedDeck?.slides?.[next - 1]?.title || '';
+    return { ok: true, current: next, total, currentSlideTitle: title };
+  }
+  if (action.type === 'SLIDEPILOT_GOTO') {
+    const target = action.page === 'last' ? (total || 1) : Number(action.page || 1);
+    if (total && (target < 1 || target > total)) {
+      return { ok: false, error: `Slide ${target} does not exist (1–${total}).` };
+    }
+    state.aiSlideNumber = target;
+    if (presentationMgr.isPresenting()) presentationMgr.sendAction({ type: 'SLIDEPILOT_GOTO', page: target });
+    const title = state.extractedDeck?.slides?.[target - 1]?.title || '';
+    return { ok: true, current: target, total, currentSlideTitle: title };
+  }
+  if (action.type === 'SLIDEPILOT_FIND_SLIDE') {
+    const q = String(action.query || '').trim().toLowerCase();
+    const match = (state.extractedDeck?.slides || []).find(
+      s => `${s.title || ''} ${s.text || ''}`.toLowerCase().includes(q)
+    );
+    if (presentationMgr.isPresenting()) presentationMgr.sendAction(action);
+    if (match) {
+      state.aiSlideNumber = match.slideNumber;
+      return { ok: true, found: true, current: match.slideNumber, total, currentSlideTitle: match.title };
+    }
+    return { ok: true, found: false, current };
+  }
+  if (action.type === 'SLIDEPILOT_SCREEN_MODE') {
+    presentationMgr.setScreenMode(action.mode || 'normal');
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_PAUSE') {
+    presentationMgr.setPaused(Boolean(action.paused));
+    return { ok: true, current, paused: Boolean(action.paused) };
+  }
+  presentationMgr.sendAction(action);
+  return { ok: true, current };
+}
+
+const nluEngine = createNluEngine({
+  conversationManager: nluConversation,
+  classifyWithAi: aiService.classifyVoiceIntent,
+  getPresentationState: () => {
+    const presenting = presentationMgr.isPresenting();
+    const slideNum = presenting ? (presentationMgr.getState().current || 1) : (state.aiSlideNumber || 1);
+    const slides = state.extractedDeck?.slides || [];
+    return {
+      currentSlide: slideNum,
+      totalSlides: presentationMgr.getState().total || state.extractedDeck?.totalSlides || 0,
+      currentTopic: slides[slideNum - 1]?.title || '',
+      isPresenting: presenting,
+      isPaused: presentationMgr.getState().paused,
+      hasDeck: Boolean(state.extractedDeck && slides.length),
+      preferredLanguage: state.preferences?.voice_language || 'en-IN',
+    };
+  },
+  executeAction: executeNluAction,
+  askAiCopilot: async ({ prompt, mode, language, currentSlide }) => {
+    state.aiSlideNumber = currentSlide || state.aiSlideNumber;
+    if (presentationMgr.isPresenting()) {
+      await runInlinePresenterAi(mode, prompt, language?.code || '');
+      const last = state.aiMessages[state.aiMessages.length - 1];
+      return { text: last?.content || '', provider: last?.provider, model: last?.model };
+    }
+    await runCopilotAiCall(prompt, mode, mode === 'diagram', false, language?.code || '');
+    const last = state.aiMessages[state.aiMessages.length - 1];
+    return { text: last?.content || '', provider: last?.provider, model: last?.model };
+  },
+});
+
 const voiceCtrl = createVoiceController({
+  nluEngine,
   getContext: () => ({
     currentSlide: presentationMgr.getState().current || state.aiSlideNumber,
     totalSlides: presentationMgr.getState().total || state.extractedDeck?.totalSlides || 1,
     isPaused: presentationMgr.getState().paused,
+    isPresenting: presentationMgr.isPresenting(),
+    hasDeck: Boolean(state.extractedDeck),
   }),
   onStatusChange: voiceState => {
     presenterConsole?.updateVoice(voiceState);
-    if (state.currentPage === 'voicePage') renderActivePage();
+    if (voiceState.lastNlu) state.lastNluDebug = voiceState.lastNlu;
+    if (state.currentPage === 'voicePage' || state.currentPage === 'aiPage') renderActivePage();
   },
   onCommandRecorded: ({ success }) => {
     analyticsTracker.recordVoiceCommand(success);
   },
-  onExecuteAction: async action => {
-    if (action.type === 'SLIDEPILOT_START_PRESENT') {
-      if (!presentationMgr.isPresenting() && state.presentations[0]) {
-        await launchPresentation(state.activeDeckMeta?.id || state.presentations[0].id);
-      }
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_END_PRESENT') {
-      if (presentationMgr.isPresenting()) presentationMgr.endPresentation(true);
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_TOGGLE_LASER') {
-      await ensureToolsLoaded();
-      if (annotationCtrl.getState(1).active) annotationCtrl.toggle(false, presentationMgr.getState().current);
-      laserCtrl.toggle();
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_TOGGLE_PEN') {
-      await ensureToolsLoaded();
-      if (laserCtrl.getState().active) laserCtrl.toggle(false);
-      annotationCtrl.toggle(undefined, presentationMgr.getState().current);
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_CLEAR_ANNOTATIONS') {
-      await ensureToolsLoaded();
-      annotationCtrl.clearSlide(presentationMgr.getState().current || 1);
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_TOGGLE_SPOTLIGHT') {
-      await ensureToolsLoaded();
-      spotlightCtrl.toggle();
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_GENERATE_NOTES') {
-      await generateNotesForSlide(presentationMgr.getState().current || state.aiSlideNumber, 'short');
-      return;
-    }
-    if (action.type === 'SLIDEPILOT_AI_COMMAND') {
-      if (presentationMgr.isPresenting()) {
-        await runInlinePresenterAi(action.mode, action.prompt);
-      } else {
-        openPage('aiPage');
-        await handleAiPrompt(action.prompt, action.mode, action.mode === 'diagram');
-      }
-      return;
-    }
-    presentationMgr.sendAction(action);
-  },
+  onExecuteAction: executeNluAction,
 });
 
 // --- Preferences & Theme ---
@@ -541,7 +630,7 @@ async function generateNotesForSlide(slideNum, style = 'short') {
   }
 }
 
-async function runInlinePresenterAi(mode, customPrompt = null) {
+async function runInlinePresenterAi(mode, customPrompt = null, responseLanguage = '') {
   const slideNum = presentationMgr.getState().current || 1;
   const promptMap = {
     explain: 'Explain the current slide in clear, simple language.',
@@ -562,6 +651,7 @@ async function runInlinePresenterAi(mode, customPrompt = null) {
       customNotesMap: state.customNotesMap,
       prompt,
       mode,
+      responseLanguage,
       history: state.aiMessages,
       includeVisual: mode === 'diagram',
       onStreamUpdate: msgs => {
@@ -577,29 +667,97 @@ async function runInlinePresenterAi(mode, customPrompt = null) {
   }
 }
 
+async function runCopilotAiCall(prompt, mode = 'chat', includeVisual = false, replaceLastAssistant = false, responseLanguage = '') {
+  state.aiMessages = await aiAssistant.ask({
+    ownerId: state.user?.id,
+    presentationId: state.activeDeckMeta?.id,
+    deckMeta: state.activeDeckMeta,
+    extractedDeck: state.extractedDeck,
+    currentSlideNumber: state.aiSlideNumber,
+    customNotesMap: state.customNotesMap,
+    prompt,
+    mode,
+    responseLanguage,
+    history: state.aiMessages,
+    includeVisual,
+    replaceLastAssistant,
+    onStreamUpdate: msgs => {
+      state.aiMessages = msgs;
+      renderActivePage();
+    },
+  });
+}
+
 async function handleAiPrompt(prompt, mode = 'chat', includeVisual = false, replaceLastAssistant = false) {
-  if (!state.activeDeckMeta || state.aiSending) return;
+  if (state.aiSending) return;
+  if (mode !== 'nlu' && !state.activeDeckMeta) return;
+
   state.aiSending = true;
   state.aiError = '';
   renderActivePage();
   try {
-    state.aiMessages = await aiAssistant.ask({
-      ownerId: state.user?.id,
-      presentationId: state.activeDeckMeta.id,
-      deckMeta: state.activeDeckMeta,
-      extractedDeck: state.extractedDeck,
-      currentSlideNumber: state.aiSlideNumber,
-      customNotesMap: state.customNotesMap,
-      prompt,
-      mode,
-      history: state.aiMessages,
-      includeVisual,
-      replaceLastAssistant,
-      onStreamUpdate: msgs => {
-        state.aiMessages = msgs;
-        renderActivePage();
-      },
-    });
+    if (mode === 'nlu' && !replaceLastAssistant) {
+      const nluRes = await nluEngine.processInput(prompt, { inputType: 'text' });
+      const cls = nluRes.classification;
+      state.lastNluDebug = {
+        intent: cls.intent,
+        category: cls.category,
+        confidence: cls.confidence,
+        language: cls.language?.label || cls.language?.code,
+        source: cls.source,
+        planStatus: nluRes.plan?.status,
+        latencyMs: nluRes.latencyMs,
+      };
+      const ranCopilot = nluRes.executedOutcomes.some(o => o.action?.type === 'SLIDEPILOT_AI_COMMAND');
+      if (ranCopilot) {
+        const last = state.aiMessages[state.aiMessages.length - 1];
+        if (last) {
+          last.nluIntent = cls.intent;
+          last.nluConfidence = cls.confidence;
+        }
+      } else {
+        const userMsg = {
+          id: createId(),
+          role: 'user',
+          content: prompt,
+          mode: 'nlu',
+          slideNumber: state.aiSlideNumber,
+          createdAt: new Date().toISOString(),
+        };
+        const assistantMsg = {
+          id: createId(),
+          role: 'assistant',
+          content: nluRes.responseText || 'Done.',
+          mode: 'nlu',
+          slideNumber: state.aiSlideNumber,
+          provider: cls.source || 'local-nlu',
+          nluIntent: cls.intent,
+          nluConfidence: cls.confidence,
+          createdAt: new Date().toISOString(),
+        };
+        state.aiMessages = [...state.aiMessages, userMsg, assistantMsg];
+        if (state.activeDeckMeta?.id && state.user?.id) {
+          await databaseService.saveChatHistory(state.activeDeckMeta.id, state.aiMessages, state.user.id);
+        }
+      }
+    } else {
+      await runCopilotAiCall(prompt, mode, includeVisual, replaceLastAssistant);
+      const last = state.aiMessages[state.aiMessages.length - 1];
+      if (last?.content) {
+        nluConversation.addTurn({
+          role: 'user',
+          content: prompt,
+          slideNumber: state.aiSlideNumber,
+          topic: state.extractedDeck?.slides?.[state.aiSlideNumber - 1]?.title || '',
+        });
+        nluConversation.addTurn({
+          role: 'assistant',
+          content: last.content,
+          slideNumber: state.aiSlideNumber,
+          topic: state.extractedDeck?.slides?.[state.aiSlideNumber - 1]?.title || '',
+        });
+      }
+    }
   } catch (err) {
     state.aiError = err.message || 'AI Assistant error.';
     showToast(state.aiError, { type: 'error' });
@@ -990,6 +1148,9 @@ async function renderActivePage() {
       messages: state.aiMessages,
       aiStatus: state.aiStatus,
       selectedProvider: state.preferences.ai_provider || 'auto',
+      voiceState: voiceCtrl.getState(),
+      nluDebugMode: state.nluDebugMode,
+      lastNluDebug: state.lastNluDebug,
       isSending: state.aiSending,
       lastError: state.aiError,
       onSelectDeck: async id => {
@@ -998,19 +1159,32 @@ async function renderActivePage() {
       },
       onChangeSlide: num => {
         state.aiSlideNumber = num;
+        nluEngine.updatePresentationState({
+          currentSlide: num,
+          currentTopic: state.extractedDeck?.slides?.[num - 1]?.title || '',
+        });
         renderActivePage();
       },
       onSelectProvider: prov => handlePreferenceChange('ai_provider', prov),
+      onSelectLanguage: lang => handlePreferenceChange('voice_language', lang),
+      onToggleVoice: () => voiceCtrl.toggle(),
+      onToggleNluDebug: () => {
+        state.nluDebugMode = !state.nluDebugMode;
+        renderActivePage();
+      },
       onSendPrompt: (prompt, mode, includeVisual) => handleAiPrompt(prompt, mode, includeVisual, false),
       onRegenerateLast: () => {
         const lastUser = [...state.aiMessages].reverse().find(m => m.role === 'user');
         if (lastUser) {
-          handleAiPrompt(lastUser.content, lastUser.mode || 'chat', lastUser.mode === 'diagram', true);
+          handleAiPrompt(lastUser.content, lastUser.mode === 'nlu' ? 'chat' : (lastUser.mode || 'chat'), lastUser.mode === 'diagram', true);
         }
       },
       onClearChat: async () => {
-        if (!state.activeDeckMeta || !state.user) return;
-        await aiAssistant.clearMessages(state.activeDeckMeta.id, state.user.id);
+        nluEngine.clearConversation();
+        state.lastNluDebug = null;
+        if (state.activeDeckMeta && state.user) {
+          await aiAssistant.clearMessages(state.activeDeckMeta.id, state.user.id);
+        }
         state.aiMessages = [];
         renderActivePage();
       },
@@ -1144,6 +1318,10 @@ async function renderActivePage() {
     renderVoiceView(container, {
       voiceState: voiceCtrl.getState(),
       onToggleVoice: () => voiceCtrl.toggle(),
+      onSubmitTextCommand: async text => {
+        await voiceCtrl.submitTextCommand(text);
+        renderActivePage();
+      },
       onLanguageChange: lang => handlePreferenceChange('voice_language', lang),
       onTtsChange: flag => handlePreferenceChange('voice_tts', flag),
       onWakeGateChange: flag => handlePreferenceChange('wake_word', flag),

@@ -256,6 +256,9 @@ Copy `.env.example` to `.env`. Common variables:
 - [SECURITY.md](SECURITY.md) — JWT validation, rate limits, CORS allowlists, RLS, and local/cloud trust boundaries
 - [PERFORMANCE.md](PERFORMANCE.md) — Code splitting, lazy-loaded PDF/annotation modules, and Vite bundle metrics
 - [PREFERENCES.md](PREFERENCES.md) — Centralized preferences schema, legacy key migration, and Cloud sync behavior
+- [NLP_ARCHITECTURE.md](NLP_ARCHITECTURE.md) — Hybrid Natural Language Understanding pipeline, intents, and multilingual engine
+- [CONVERSATION_ENGINE.md](CONVERSATION_ENGINE.md) — Context memory, reference resolution, confidence gates, and safety validation
+- [NLP_TESTING.md](NLP_TESTING.md) — 119-utterance multilingual NLU benchmark results and limitations
 - [TESTING.md](TESTING.md) — Unit, integration, local E2E, and live Supabase E2E test instructions
 - [CHANGELOG.md](CHANGELOG.md) — Release history for SlidePilot AI v3.0.0
 - [QUALITY_AUDIT.md](QUALITY_AUDIT.md) — Audit summary and honest feature/limitation disclosures

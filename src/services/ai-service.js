@@ -36,6 +36,7 @@ export const aiService = {
     mode = 'chat',
     context,
     history = [],
+    responseLanguage = '',
     imageBase64 = null,
     imageMimeType = null,
     providerOverride = null,
@@ -53,6 +54,7 @@ export const aiService = {
           mode,
           context,
           history,
+          responseLanguage,
           imageBase64,
           imageMimeType,
           provider: providerOverride || aiPrefs.provider,
@@ -158,13 +160,13 @@ export const aiService = {
     }
   },
 
-  async classifyVoiceIntent({ transcript, currentSlide, totalSlides, isPaused }) {
+  async classifyVoiceIntent({ transcript, currentSlide, totalSlides, isPaused, language = '', recentContext = [] }) {
     try {
       const headers = await buildApiHeaders();
       const res = await fetch('/api/ai/intent', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ transcript, currentSlide, totalSlides, isPaused }),
+        body: JSON.stringify({ transcript, currentSlide, totalSlides, isPaused, language, recentContext }),
       });
       if (!res.ok) return null;
       const data = await res.json();

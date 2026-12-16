@@ -93,6 +93,7 @@ export function createAiAssistant() {
     customNotesMap = {},
     prompt,
     mode = 'chat',
+    responseLanguage = '',
     history = [],
     includeVisual = false,
     providerOverride = null,
@@ -138,8 +139,9 @@ export function createAiAssistant() {
     const reply = await aiService.streamChat({
       message: prompt,
       mode,
-      context,
+      context: { ...context, responseLanguage },
       history: nextHistory.slice(-7, -1),
+      responseLanguage,
       imageBase64: snapshot?.imageBase64,
       imageMimeType: snapshot?.imageMimeType,
       providerOverride,

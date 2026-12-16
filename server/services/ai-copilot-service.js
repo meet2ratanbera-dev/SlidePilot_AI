@@ -23,16 +23,34 @@ const NOTE_STYLE_INSTRUCTIONS = {
   transitions: 'Write 3 smooth transition options to bridge from the current slide into the next slide.',
 };
 
-export function buildCopilotSystemInstruction(context = {}, { style = 'balanced', visionAttached = false } = {}) {
+function resolveLanguageDirective(languageCode = '') {
+  const code = String(languageCode || '').toLowerCase();
+  if (code === 'hi') {
+    return 'Respond naturally in Hindi (Devanagari) while keeping specialized technical English terms accurate.';
+  }
+  if (code === 'hinglish') {
+    return 'Respond naturally in Hinglish (Hindi-English mix) while keeping technical English terminology clear and accurate.';
+  }
+  if (code === 'bn') {
+    return 'Respond naturally in Bengali while keeping specialized technical English terms accurate.';
+  }
+  if (code === 'bn-en' || code === 'banglish') {
+    return 'Respond naturally in Bengali-English mixed phrasing while keeping technical English terminology intact.';
+  }
+  return 'Respond in natural, clear English matching the presenter query.';
+}
+
+export function buildCopilotSystemInstruction(context = {}, { style = 'balanced', visionAttached = false, responseLanguage = '' } = {}) {
   const styleHint =
     style === 'concise'
       ? 'Keep responses brief and scannable (under 140 words where possible).'
       : style === 'detailed'
         ? 'Provide thorough explanations with clear structure and helpful context.'
         : 'Keep answers clear, balanced, and ready for a speaker to glance at quickly.';
+  const langRule = resolveLanguageDirective(responseLanguage || context.responseLanguage);
 
   return [
-    'You are SlidePilot AI, an intelligent presentation copilot assisting a live presenter.',
+    'You are SlidePilot AI, an intelligent conversational presentation copilot assisting a live presenter.',
     `Active presentation: "${context.presentationName || 'Untitled'}" (${context.totalSlides || 0} slides).`,
     `Current slide: #${context.currentSlide || 1} — "${context.currentSlideTitle || 'Untitled'}".`,
     visionAttached
@@ -44,6 +62,7 @@ export function buildCopilotSystemInstruction(context = {}, { style = 'balanced'
     '2. Clearly separate facts directly found in the presentation (label "**From your slides:**") from supplementary explanations or presenter tips (label "**Presenter insight:**").',
     '3. If requested information is not present in the provided slides, state that clearly rather than inventing slide content.',
     `4. ${styleHint}`,
+    `5. ${langRule}`,
   ].join('\n');
 }
 
@@ -94,30 +113,43 @@ export async function generateSpeakerNotes(provider, { presentationName, slide, 
   return provider.generateText({ prompt, systemInstruction });
 }
 
-export async function classifyVoiceIntent(provider, { transcript, currentSlide, totalSlides, isPaused }) {
+export async function classifyVoiceIntent(
+  provider,
+  { transcript, currentSlide, totalSlides, isPaused, language = '', recentContext = [] }
+) {
   const systemInstruction = [
-    'Classify a spoken presentation command into strict JSON only (no markdown fences).',
+    'Classify a natural-language presentation voice or chat utterance (English, Hindi, Bengali, Hinglish, or Banglish) into strict JSON only (no markdown fences).',
     'Allowed action types:',
-    '- {"type":"SLIDEPILOT_NAV","delta":number,"label":string}',
-    '- {"type":"SLIDEPILOT_GOTO","page":number|"last","label":string}',
-    '- {"type":"SLIDEPILOT_FIND_SLIDE","query":string,"label":string}',
-    '- {"type":"SLIDEPILOT_ZOOM","value":number,"label":string}',
-    '- {"type":"SLIDEPILOT_ZOOM_RESET","label":string}',
-    '- {"type":"SLIDEPILOT_FOCUS_IMAGE","page":number|null,"label":string}',
-    '- {"type":"SLIDEPILOT_PAUSE","paused":boolean,"label":string}',
-    '- {"type":"SLIDEPILOT_END_PRESENT","label":string}',
-    '- {"type":"SLIDEPILOT_AI_COMMAND","mode":"explain"|"summarize"|"diagram"|"delivery"|"chat","prompt":string,"label":string}',
-    '- {"type":"UNKNOWN","label":"Unrecognized command"}',
+    '- {"type":"SLIDEPILOT_NAV","delta":number,"intent":"NEXT_SLIDE"|"PREVIOUS_SLIDE"|"NAV_OFFSET","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_GOTO","page":number|"last","intent":"GO_TO_SLIDE"|"FIRST_SLIDE"|"LAST_SLIDE","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_FIND_SLIDE","query":string,"intent":"FIND_SLIDE","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_ZOOM","value":number,"intent":"ZOOM_IN"|"ZOOM_OUT","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_ZOOM_RESET","intent":"ZOOM_RESET","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_FOCUS_IMAGE","page":number|null,"intent":"FOCUS_IMAGE","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_PAUSE","paused":boolean,"intent":"PAUSE_PRESENTATION"|"RESUME_PRESENTATION","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_SCREEN_MODE","mode":"black"|"white"|"normal","intent":"BLACK_SCREEN"|"WHITE_SCREEN"|"NORMAL_SCREEN","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_TOGGLE_LASER"|"SLIDEPILOT_TOGGLE_PEN"|"SLIDEPILOT_TOGGLE_SPOTLIGHT"|"SLIDEPILOT_CLEAR_ANNOTATIONS"|"SLIDEPILOT_GENERATE_NOTES","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_END_PRESENT","intent":"END_PRESENTATION","confidence":number,"label":string}',
+    '- {"type":"SLIDEPILOT_AI_COMMAND","mode":"explain"|"summarize"|"diagram"|"deck_summary"|"simple_english"|"questions"|"keypoints"|"related"|"delivery"|"chat","prompt":string,"intent":string,"confidence":number,"label":string}',
+    '- {"type":"UNKNOWN","confidence":0,"label":"Unrecognized command"}',
   ].join('\n');
 
-  const prompt = `Transcript: "${transcript}"\nCurrent slide: ${currentSlide || 1}/${totalSlides || 1}\nPaused: ${Boolean(isPaused)}\nReturn JSON:`;
+  const recentSnippet = Array.isArray(recentContext) && recentContext.length
+    ? `\nRecent context: ${recentContext.map(m => `${m.role}: ${String(m.content || '').slice(0, 100)}`).join(' | ')}`
+    : '';
+  const prompt = `Utterance: "${transcript}"\nLanguage hint: ${language || 'auto'}\nCurrent slide: ${currentSlide || 1}/${totalSlides || 1}\nPaused: ${Boolean(isPaused)}${recentSnippet}\nReturn JSON:`;
   const raw = await provider.generateText({ prompt, systemInstruction });
   const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
   try {
     const parsed = JSON.parse(cleaned);
     if (!parsed?.type || parsed.type === 'UNKNOWN') return null;
-    const { label, ...action } = parsed;
-    return { action, label: label || 'AI voice command' };
+    const { label, intent, confidence, ...action } = parsed;
+    return {
+      action,
+      intent: intent || action.type,
+      confidence: typeof confidence === 'number' ? confidence : 0.82,
+      label: label || 'AI natural command',
+    };
   } catch {
     return null;
   }

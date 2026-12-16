@@ -236,6 +236,7 @@ export function createApiServer({
               const systemInstruction = buildCopilotSystemInstruction(body.context, {
                 style: body.style,
                 visionAttached: canSendImage,
+                responseLanguage: body.responseLanguage,
               });
               const prompt = buildCopilotPrompt({
                 message: body.message,
@@ -288,6 +289,7 @@ export function createApiServer({
               const systemInstruction = buildCopilotSystemInstruction(body.context, {
                 style: body.style,
                 visionAttached: canSendImage,
+                responseLanguage: body.responseLanguage,
               });
               const prompt = buildCopilotPrompt({
                 message: body.message,
@@ -319,6 +321,7 @@ export function createApiServer({
         const systemInstruction = buildCopilotSystemInstruction(body.context, {
           style: body.style,
           visionAttached: Boolean(requireVision && provider.supportsVision),
+          responseLanguage: body.responseLanguage,
         });
         const prompt = buildCopilotPrompt({
           message: body.message,

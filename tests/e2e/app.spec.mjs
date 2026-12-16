@@ -82,4 +82,41 @@ test.describe('SlidePilot AI v3.0 Local Mode E2E', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('conversational NLU assistant handles clarification, negation, debug confidence badge, and shared voice text input', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+
+    await page.goto(BASE_URL);
+    await page.click('#enterDashboard');
+    await page.fill('#loginName', 'NLU Presenter');
+    await page.fill('#loginEmail', 'nlu@example.com');
+    await page.fill('#loginPassword', 'password123');
+    await page.click('#loginSubmit');
+    await expect(page.locator('#dashboardScreen')).toBeVisible();
+
+    // Open AI Copilot & toggle NLU Debug inspector
+    await page.click('.nav-item[data-page="aiPage"]');
+    await page.click('#aiDebugToggleBtn');
+    await expect(page.locator('#aiDebugToggleBtn')).toHaveText(/NLU Debug On/i);
+
+    // 1. Ambiguous phrase triggers clarification instead of failing or executing blindly
+    await page.fill('#aiPromptInput', 'Move it there');
+    await page.click('#aiChatForm button[type="submit"]');
+    await expect(page.locator('#aiMessagesList')).toContainText(/next slide, previous slide, or a specific slide number/i);
+    await expect(page.locator('#aiPage')).toContainText(/Intent:\s*CLARIFICATION/i);
+
+    // 2. Negated instruction does not execute
+    await page.fill('#aiPromptInput', "Don't go to the next slide");
+    await page.click('#aiChatForm button[type="submit"]');
+    await expect(page.locator('#aiMessagesList')).toContainText(/will not execute that action/i);
+
+    // 3. Shared Voice & Text NLU view processes multilingual Hinglish phrase & allows editing transcript
+    await page.click('.nav-item[data-page="voicePage"]');
+    await page.fill('#voiceTextInput', 'Agla slide dikhao');
+    await page.click('#voiceTextForm button[type="submit"]');
+    await expect(page.locator('#voicePage')).toContainText('Agla slide dikhao');
+
+    expect(errors).toEqual([]);
+  });
 });
