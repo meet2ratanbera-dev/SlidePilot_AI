@@ -10,6 +10,9 @@ export function renderVoiceView(container, {
   onWakeGateChange,
 }) {
   const history = voiceState?.history || [];
+  const prevInput = container.querySelector('#voiceTextInput');
+  const hadFocus = Boolean(prevInput && document.activeElement === prevInput);
+  const savedDraft = prevInput?.value || '';
 
   container.innerHTML = `
     <div class="page-header">
@@ -135,6 +138,8 @@ export function renderVoiceView(container, {
 
   const textForm = container.querySelector('#voiceTextForm');
   const textInput = container.querySelector('#voiceTextInput');
+  if (textInput && savedDraft) textInput.value = savedDraft;
+  if (textInput && hadFocus) textInput.focus();
   textForm?.addEventListener('submit', async e => {
     e.preventDefault();
     const val = textInput?.value?.trim();

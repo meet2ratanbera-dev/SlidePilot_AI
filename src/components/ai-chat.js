@@ -12,6 +12,7 @@ export function renderAiChatView(container, {
   voiceState = { enabled: false, listening: false, processing: false, language: 'en-IN', status: '', fallbackNotice: '' },
   nluDebugMode = false,
   lastNluDebug = null,
+  previewZoom = 1,
   isSending = false,
   lastError = '',
   onSelectDeck,
@@ -164,12 +165,17 @@ export function renderAiChatView(container, {
       </section>
 
       <aside class="card" style="display:grid;gap:12px;align-content:start;">
-        <div>
-          <h3 style="margin:0;font-size:15px;">Active Slide Context</h3>
-          <small style="color:var(--muted);">What SlidePilot AI sees for Slide #${currentSlide}</small>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <h3 style="margin:0;font-size:15px;">Active Slide Context</h3>
+            <small style="color:var(--muted);">What SlidePilot AI sees for Slide #${currentSlide}</small>
+          </div>
+          ${previewZoom !== 1 ? `<span class="badge badge-accent">${Math.round(previewZoom * 100)}%</span>` : ''}
         </div>
-        <div class="thumb-canvas" style="border:1px solid var(--border);border-radius:10px;">
-          ${currentSlideObj?.thumbnailHtml || '<span style="color:#94a3b8;font-size:12px;">No slide loaded</span>'}
+        <div class="thumb-canvas" id="aiSlidePreviewBox" style="border:1px solid var(--border);border-radius:10px;overflow:auto;">
+          <div style="width:100%;height:100%;display:grid;place-items:center;transform:scale(${Number(previewZoom || 1)});transform-origin:center center;transition:transform 140ms ease;">
+            ${currentSlideObj?.thumbnailHtml || '<span style="color:#94a3b8;font-size:12px;">No slide loaded</span>'}
+          </div>
         </div>
         <div style="font-size:12px;color:var(--text-secondary);max-height:220px;overflow:auto;padding:10px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border);">
           <strong>${escapeHtml(currentSlideObj?.title || 'No slide selected')}</strong>

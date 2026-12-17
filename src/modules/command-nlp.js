@@ -71,11 +71,34 @@ function buildHumanLabelAndSpoken(result, action) {
     case 'TOGGLE_LASER':
       return { label: 'Toggle laser pointer', spoken: 'Toggling laser pointer.' };
     case 'TOGGLE_PEN':
-      return { label: 'Toggle digital pen', spoken: 'Toggling digital pen.' };
+      if (action?.colorName) {
+        return { label: `Activate ${action.colorName} pen`, spoken: `Pen activated in ${action.colorName}.` };
+      }
+      return { label: 'Toggle digital pen', spoken: 'Pen activated.' };
+    case 'ACTIVATE_HIGHLIGHTER':
+      if (action?.colorName) {
+        return { label: `Highlighter (${action.colorName})`, spoken: `Highlight colour changed to ${action.colorName}.` };
+      }
+      return { label: 'Activate highlighter', spoken: 'Highlighter activated.' };
+    case 'ACTIVATE_ERASER':
+      return { label: 'Activate eraser', spoken: 'Eraser activated.' };
+    case 'SET_PEN_WIDTH': {
+      const toolLabel = action?.tool === 'highlighter' ? 'Highlight' : 'Pen';
+      const dirLabel = (action?.delta || 0) < 0 ? 'decreased' : 'increased';
+      return { label: `${toolLabel} thickness ${dirLabel}`, spoken: `${toolLabel} thickness ${dirLabel}.` };
+    }
     case 'CLEAR_ANNOTATIONS':
-      return { label: 'Clear annotations', spoken: 'Clearing annotations.' };
+      return { label: 'Clear annotations', spoken: 'Cleared all annotations.' };
     case 'TOGGLE_SPOTLIGHT':
       return { label: 'Toggle spotlight', spoken: 'Toggling spotlight.' };
+    case 'MUTE_MIC':
+      return { label: 'Mute microphone', spoken: '' };
+    case 'UNMUTE_MIC':
+      return { label: 'Unmute microphone', spoken: 'Microphone unmuted.' };
+    case 'OPEN_SETTINGS':
+      return { label: 'Open settings', spoken: 'Opening settings.' };
+    case 'SHOW_CONTROLS':
+      return { label: 'Show presentation controls', spoken: 'Showing presentation controls.' };
     case 'REPEAT_LAST':
       return { label: 'Repeat last command', spoken: 'Repeating last command.' };
     case 'GENERATE_SPEAKER_NOTES':

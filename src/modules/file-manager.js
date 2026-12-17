@@ -49,7 +49,7 @@ export const fileManager = {
   },
 
   async findDuplicateCandidate(ownerId, file) {
-    const existing = await databaseService.listPresentations(ownerId);
+    const existing = await storageService.listPresentations(ownerId);
     return existing.find(item => item.originalName === file.name && Number(item.fileSize) === Number(file.size)) || null;
   },
 
@@ -60,7 +60,7 @@ export const fileManager = {
       throw new Error(validation.error);
     }
 
-    const existingList = await databaseService.listPresentations(ownerId);
+    const existingList = await storageService.listPresentations(ownerId);
     const baseName = stripFileExtension(file.name);
     const hasSameName = existingList.some(d => d.name.toLowerCase() === baseName.toLowerCase());
     const finalName = hasSameName
@@ -88,21 +88,71 @@ export const fileManager = {
 
     const summary = await databaseService.savePresentationRecord(record, ownerId);
     this.syncRecentCache(ownerId);
-    storageService.syncPresentationToCloud(record).catch(() => {});
+
+    if (storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      try {
+        const cloudRes = await storageService.syncPresentationToCloud(record);
+        if (cloudRes?.synced && cloudRes.storagePath) {
+          await databaseService.updatePresentationMetadata(record.id, {
+            storagePath: cloudRes.storagePath,
+          }, ownerId).catch(() => {});
+          return { ...summary, storagePath: cloudRes.storagePath, cloudSynced: true, storageLocation: 'synced' };
+        }
+        return { ...summary, cloudSynced: false };
+      } catch (err) {
+        return { ...summary, cloudSynced: false, cloudError: err?.message || 'Cloud sync failed.' };
+      }
+    }
+
     return summary;
   },
 
   async loadPlayableFile(ownerId, id) {
-    if (!ownerId) return null;
-    const record = await databaseService.getPresentationRecord(id, ownerId);
-    if (!record) return null;
-    const blob = await storageService.downloadPresentationBlob(record, ownerId);
+    if (!ownerId || !id) return null;
+    let record = await databaseService.getPresentationRecord(id, ownerId);
+
+    if (!record && storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      const cloudMeta = await storageService.getPresentationFromCloud(id);
+      if (cloudMeta) {
+        record = { ...cloudMeta, ownerId };
+      }
+    }
+
+    if (!record) {
+      const cloudErr = storageService.getLastError();
+      if (cloudErr && storageService.getMode() === 'cloud') {
+        const err = new Error(cloudErr.message);
+        err.code = cloudErr.code;
+        throw err;
+      }
+      return null;
+    }
+
+    const blob = await storageService.downloadPresentationBlob(record, ownerId, {
+      strict: storageService.getMode() === 'cloud' && Boolean(record.storagePath),
+    });
     if (!blob) return null;
 
-    const updatedMeta = await databaseService.updatePresentationMetadata(id, {
-      lastOpened: new Date().toISOString(),
-    }, ownerId);
+    const now = new Date().toISOString();
+    let updatedMeta;
+    const localAfterDownload = await databaseService.getPresentationRecord(id, ownerId);
+    if (localAfterDownload) {
+      updatedMeta = await databaseService.updatePresentationMetadata(id, { lastOpened: now }, ownerId);
+    } else {
+      updatedMeta = await databaseService.savePresentationRecord({
+        ...record,
+        ownerId,
+        blob,
+        lastOpened: now,
+        type: record.type || blob.type || '',
+        lastModified: record.lastModified || Date.now(),
+      }, ownerId);
+    }
+
     this.syncRecentCache(ownerId);
+    if (storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      storageService.syncPresentationMetadataPatch(id, { lastOpened: now }).catch(() => {});
+    }
 
     const file = new File([blob], record.originalName || `${record.name}.${record.fileType}`, {
       type: record.type || blob.type || '',
@@ -116,21 +166,35 @@ export const fileManager = {
     if (!clean) throw new Error('Presentation name cannot be empty.');
     const patch = { name: clean };
     if (category) patch.category = category;
-    const updated = await databaseService.updatePresentationMetadata(id, patch, ownerId);
+
+    let existing = await databaseService.getPresentationRecord(id, ownerId);
+    if (!existing && storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      existing = await storageService.getPresentationFromCloud(id);
+    }
+    if (!existing) throw new Error('Presentation not found.');
+
+    const updated = (await databaseService.getPresentationRecord(id, ownerId))
+      ? await databaseService.updatePresentationMetadata(id, patch, ownerId)
+      : { ...existing, ...patch, ownerId };
+
     this.syncRecentCache(ownerId);
-    const full = await databaseService.getPresentationRecord(id, ownerId);
-    if (full) storageService.syncPresentationToCloud(full).catch(() => {});
+    storageService.syncPresentationMetadataPatch(id, patch).catch(() => {});
     return updated;
   },
 
   async toggleFavourite(ownerId, id) {
-    const existing = await databaseService.getPresentationRecord(id, ownerId);
+    let existing = await databaseService.getPresentationRecord(id, ownerId);
+    if (!existing && storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      existing = await storageService.getPresentationFromCloud(id);
+    }
     if (!existing) throw new Error('Presentation not found.');
-    const updated = await databaseService.updatePresentationMetadata(id, {
-      isFavourite: !existing.isFavourite,
-    }, ownerId);
-    const full = await databaseService.getPresentationRecord(id, ownerId);
-    if (full) storageService.syncPresentationToCloud(full).catch(() => {});
+
+    const nextFav = !existing.isFavourite;
+    const updated = (await databaseService.getPresentationRecord(id, ownerId))
+      ? await databaseService.updatePresentationMetadata(id, { isFavourite: nextFav }, ownerId)
+      : { ...existing, isFavourite: nextFav, ownerId };
+
+    storageService.syncPresentationMetadataPatch(id, { isFavourite: nextFav }).catch(() => {});
     return updated;
   },
 
@@ -146,7 +210,14 @@ export const fileManager = {
   },
 
   async duplicate(ownerId, id) {
-    const existing = await databaseService.getPresentationRecord(id, ownerId);
+    let existing = await databaseService.getPresentationRecord(id, ownerId);
+    if (!existing && storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      const cloudMeta = await storageService.getPresentationFromCloud(id);
+      if (cloudMeta) {
+        const blob = await storageService.downloadPresentationBlob(cloudMeta, ownerId, { strict: true });
+        if (blob) existing = { ...cloudMeta, ownerId, blob };
+      }
+    }
     if (!existing) throw new Error('Presentation not found.');
     const now = new Date().toISOString();
     const copy = {
@@ -157,23 +228,36 @@ export const fileManager = {
       uploadedAt: now,
       lastOpened: now,
       isFavourite: false,
+      storagePath: undefined,
     };
     const saved = await databaseService.savePresentationRecord(copy, ownerId);
     this.syncRecentCache(ownerId);
-    storageService.syncPresentationToCloud(copy).catch(() => {});
+    if (storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      await storageService.syncPresentationToCloud(copy).catch(() => {});
+    }
     return saved;
   },
 
   async remove(ownerId, id) {
-    const existing = await databaseService.getPresentationRecord(id, ownerId);
-    await databaseService.deletePresentation(id, ownerId);
+    let existing = await databaseService.getPresentationRecord(id, ownerId);
+    if (existing) {
+      await databaseService.deletePresentation(id, ownerId);
+    } else if (storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      existing = await storageService.getPresentationFromCloud(id);
+      if (!existing) throw new Error('Presentation not found.');
+    } else {
+      throw new Error('Presentation not found.');
+    }
     this.syncRecentCache(ownerId);
-    if (existing) storageService.deleteFromCloud(existing).catch(() => {});
+    if (existing) await storageService.deleteFromCloud(existing).catch(() => {});
   },
 
   async updateSlideCount(ownerId, id, slideCount) {
     if (!ownerId || !id || !slideCount) return;
     await databaseService.updatePresentationMetadata(id, { slideCount }, ownerId).catch(() => {});
+    if (storageService.getMode() === 'cloud' && storageService.isCloudAvailable()) {
+      storageService.syncPresentationMetadataPatch(id, { slideCount }).catch(() => {});
+    }
   },
 
   async syncRecentCache(ownerId) {

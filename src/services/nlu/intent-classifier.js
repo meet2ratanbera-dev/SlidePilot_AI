@@ -37,6 +37,36 @@ function hasFuzzyToken(tokens, target) {
   return tokens.some(tok => tok.length >= 4 && boundedLevenshtein(tok, target) <= 1);
 }
 
+const COLOR_HEX_MAP = {
+  red: '#f43f5e',
+  crimson: '#f43f5e',
+  rose: '#f43f5e',
+  pink: '#f43f5e',
+  blue: '#38bdf8',
+  sky: '#38bdf8',
+  cyan: '#38bdf8',
+  yellow: '#facc15',
+  amber: '#facc15',
+  gold: '#facc15',
+  green: '#34d399',
+  emerald: '#34d399',
+  purple: '#c084fc',
+  violet: '#c084fc',
+  orange: '#fb923c',
+  white: '#f8fafc',
+  black: '#0f172a',
+};
+
+function extractColorEntity(cmd) {
+  const tokens = String(cmd || '').toLowerCase().split(/\s+/);
+  for (const tok of tokens) {
+    if (COLOR_HEX_MAP[tok]) {
+      return { name: tok, hex: COLOR_HEX_MAP[tok] };
+    }
+  }
+  return null;
+}
+
 function hasAnyPhrase(text, phrases) {
   return phrases.some(phrase => {
     if (/[^\x00-\x7F]/.test(phrase)) return text.includes(phrase);
@@ -148,11 +178,43 @@ function mapActionObject(intent, entities = {}, language = 'en-IN') {
     case 'TOGGLE_LASER':
       return { type: 'SLIDEPILOT_TOGGLE_LASER' };
     case 'TOGGLE_PEN':
+      if (entities.color) {
+        return {
+          type: 'SLIDEPILOT_PEN_TOOL',
+          active: true,
+          tool: 'freehand',
+          color: entities.color,
+          colorName: entities.colorName,
+        };
+      }
       return { type: 'SLIDEPILOT_TOGGLE_PEN' };
+    case 'ACTIVATE_HIGHLIGHTER':
+      return {
+        type: 'SLIDEPILOT_PEN_TOOL',
+        active: true,
+        tool: 'highlighter',
+        ...(entities.color ? { color: entities.color, colorName: entities.colorName } : {}),
+      };
+    case 'ACTIVATE_ERASER':
+      return { type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: 'eraser' };
+    case 'SET_PEN_WIDTH':
+      return {
+        type: 'SLIDEPILOT_PEN_WIDTH',
+        delta: entities.widthDelta || 2,
+        ...(entities.tool ? { tool: entities.tool } : {}),
+      };
     case 'TOGGLE_SPOTLIGHT':
       return { type: 'SLIDEPILOT_TOGGLE_SPOTLIGHT' };
     case 'CLEAR_ANNOTATIONS':
       return { type: 'SLIDEPILOT_CLEAR_ANNOTATIONS' };
+    case 'MUTE_MIC':
+      return { type: 'SLIDEPILOT_MIC', muted: true };
+    case 'UNMUTE_MIC':
+      return { type: 'SLIDEPILOT_MIC', muted: false };
+    case 'OPEN_SETTINGS':
+      return { type: 'SLIDEPILOT_OPEN_PAGE', page: 'settingsPage' };
+    case 'SHOW_CONTROLS':
+      return { type: 'SLIDEPILOT_SHOW_CONTROLS' };
     case 'REPEAT_LAST':
       return { type: 'SLIDEPILOT_REPEAT_LAST' };
     case 'GENERATE_SPEAKER_NOTES':
@@ -205,7 +267,9 @@ function categoryForIntent(intent) {
   if ([
     'START_PRESENTATION', 'PAUSE_PRESENTATION', 'RESUME_PRESENTATION',
     'END_PRESENTATION', 'BLACK_SCREEN', 'WHITE_SCREEN', 'NORMAL_SCREEN',
-    'TOGGLE_LASER', 'TOGGLE_PEN', 'TOGGLE_SPOTLIGHT', 'CLEAR_ANNOTATIONS', 'REPEAT_LAST',
+    'TOGGLE_LASER', 'TOGGLE_PEN', 'ACTIVATE_HIGHLIGHTER', 'ACTIVATE_ERASER',
+    'SET_PEN_WIDTH', 'TOGGLE_SPOTLIGHT', 'CLEAR_ANNOTATIONS', 'REPEAT_LAST',
+    'MUTE_MIC', 'UNMUTE_MIC', 'OPEN_SETTINGS', 'SHOW_CONTROLS',
   ].includes(intent)) {
     return INTENT_CATEGORIES.PRESENTATION_CONTROL;
   }
@@ -475,15 +539,19 @@ function classifyClause(clauseText, norm, context = {}) {
 
   // --- Presentation Control ---
   if (hasAnyPhrase(cmd, [
-    'end presentation', 'stop presentation', 'close presentation', 'finish presentation',
-    'stop presenting', 'wrap up presentation', 'exit presentation', 'quit presentation',
+    'end presentation', 'end the presentation', 'stop presentation', 'stop the presentation',
+    'close presentation', 'finish presentation', 'stop presenting', 'wrap up presentation',
+    'exit presentation', 'exit presentation mode', 'leave presentation mode', 'quit presentation',
+    'end slideshow', 'end the slideshow', 'stop slideshow', 'stop the slideshow', 'exit slideshow',
     'प्रस्तुति समाप्त', 'प्रेजेंटेशन बंद करो', 'প্রেজেন্টেশন শেষ', 'presentation band karo', 'presentation bondho koro',
   ])) {
     return { intent: 'END_PRESENTATION', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.93, entities: {}, targetSlide: null, topic: '' };
   }
 
   if (hasAnyPhrase(cmd, [
-    'start presentation', 'begin presentation', 'start presenting', 'launch presentation',
+    'start presentation', 'start the presentation', 'begin presentation', 'begin the presentation',
+    'start presenting', 'begin presenting', 'launch presentation', 'enter presentation mode',
+    'start slideshow', 'start the slideshow', 'begin slideshow',
     'go live', 'प्रेजेंटेशन शुरू करो', 'প্রেজেন্টেশন শুরু', 'presentation shuru karo',
   ])) {
     return { intent: 'START_PRESENTATION', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
@@ -511,20 +579,81 @@ function classifyClause(clauseText, norm, context = {}) {
     return { intent: 'PAUSE_PRESENTATION', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.89, entities: {}, targetSlide: null, topic: '' };
   }
 
+  if (hasAnyPhrase(cmd, ['mute microphone', 'mute the microphone', 'mute mic', 'mute the mic', 'turn off microphone', 'turn off the microphone', 'mute voice'])) {
+    return { intent: 'MUTE_MIC', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.93, entities: {}, targetSlide: null, topic: '' };
+  }
+  if (hasAnyPhrase(cmd, ['unmute microphone', 'unmute the microphone', 'unmute mic', 'unmute the mic', 'turn on microphone', 'turn on the microphone', 'unmute voice'])) {
+    return { intent: 'UNMUTE_MIC', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.93, entities: {}, targetSlide: null, topic: '' };
+  }
+  if (hasAnyPhrase(cmd, ['open settings', 'show settings', 'go to settings', 'open preferences', 'show preferences'])) {
+    return { intent: 'OPEN_SETTINGS', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
+  }
+  if (hasAnyPhrase(cmd, ['show presentation controls', 'show the presentation controls', 'open presentation controls', 'show presenter controls', 'open presenter console', 'show controls'])) {
+    return { intent: 'SHOW_CONTROLS', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.9, entities: {}, targetSlide: null, topic: '' };
+  }
+
   // Presenter Tools
-  if (hasAnyPhrase(cmd, ['laser pointer', 'activate laser', 'enable laser', 'turn on laser', 'use laser', 'laser on', 'laser off'])) {
+  if (hasAnyPhrase(cmd, ['laser pointer', 'activate laser', 'activate the laser', 'enable laser', 'turn on laser', 'turn on the laser', 'use laser', 'laser on', 'laser off'])) {
     return { intent: 'TOGGLE_LASER', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.93, entities: {}, targetSlide: null, topic: '' };
   }
-  if (hasAnyPhrase(cmd, ['digital pen', 'drawing pen', 'activate pen', 'enable pen', 'turn on pen', 'draw on slide'])) {
-    return { intent: 'TOGGLE_PEN', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
+  if (
+    hasAnyPhrase(cmd, ['clear annotations', 'clear all annotations', 'erase annotations', 'clear drawings', 'clear all drawings', 'wipe slide', 'erase drawings', 'erase the drawing', 'erase drawing']) ||
+    /\b(?:clear|erase|wipe|remove|delete)\b.*\b(?:annotations?|drawings?|sketches?|highlights?|ink|marks?)\b/i.test(cmd)
+  ) {
+    return { intent: 'CLEAR_ANNOTATIONS', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.93, entities: {}, targetSlide: null, topic: '' };
   }
   if (
-    hasAnyPhrase(cmd, ['clear annotations', 'erase annotations', 'clear drawings', 'wipe slide', 'erase drawings']) ||
-    /\b(?:clear|erase|wipe|remove)\b.*\b(?:annotations?|drawings?)\b/i.test(cmd)
+    hasAnyPhrase(cmd, ['pen', 'highlighter', 'highlight', 'stroke', 'brush', 'line']) &&
+    hasAnyPhrase(cmd, ['thicker', 'wider', 'bolder', 'heavier', 'thinner', 'narrower', 'finer', 'lighter', 'thickness'])
   ) {
-    return { intent: 'CLEAR_ANNOTATIONS', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
+    const isThinner = hasAnyPhrase(cmd, ['thinner', 'narrower', 'finer', 'lighter', 'decrease', 'reduce', 'smaller', 'less']);
+    const tool = hasAnyPhrase(cmd, ['highlighter', 'highlight']) ? 'highlighter' : hasAnyPhrase(cmd, ['pen']) ? 'freehand' : null;
+    return {
+      intent: 'SET_PEN_WIDTH',
+      category: INTENT_CATEGORIES.PRESENTATION_CONTROL,
+      confidence: 0.92,
+      entities: { widthDelta: isThinner ? -2 : 2, tool },
+      targetSlide: null,
+      topic: '',
+    };
   }
-  if (hasAnyPhrase(cmd, ['spotlight', 'activate spotlight', 'enable spotlight', 'turn on spotlight', 'spotlight mode'])) {
+  if (hasAnyPhrase(cmd, ['activate eraser', 'activate the eraser', 'enable eraser', 'turn on eraser', 'use eraser', 'use the eraser', 'eraser mode', 'switch to eraser'])) {
+    return { intent: 'ACTIVATE_ERASER', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
+  }
+  if (
+    hasAnyPhrase(cmd, ['highlighter']) ||
+    (hasAnyPhrase(cmd, ['highlight']) && hasAnyPhrase(cmd, ['activate', 'enable', 'turn on', 'use', 'start', 'this area', 'area', 'section', 'text', 'color', 'change', 'switch', 'mode']))
+  ) {
+    const colorObj = extractColorEntity(cmd);
+    return {
+      intent: 'ACTIVATE_HIGHLIGHTER',
+      category: INTENT_CATEGORIES.PRESENTATION_CONTROL,
+      confidence: 0.92,
+      entities: {
+        ...(colorObj ? { color: colorObj.hex, colorName: colorObj.name } : {}),
+      },
+      targetSlide: null,
+      topic: '',
+    };
+  }
+  {
+    const colorObj = extractColorEntity(cmd);
+    const mentionsPen = hasAnyPhrase(cmd, ['digital pen', 'drawing pen', 'activate pen', 'activate the pen', 'enable pen', 'enable the pen', 'turn on pen', 'turn on the pen', 'start drawing', 'draw on slide']) ||
+      (/\bpen\b/i.test(cmd) && (Boolean(colorObj) || hasAnyPhrase(cmd, ['activate', 'use', 'switch', 'change', 'select', 'enable', 'turn on', 'draw'])));
+    if (mentionsPen) {
+      return {
+        intent: 'TOGGLE_PEN',
+        category: INTENT_CATEGORIES.PRESENTATION_CONTROL,
+        confidence: 0.93,
+        entities: {
+          ...(colorObj ? { color: colorObj.hex, colorName: colorObj.name } : {}),
+        },
+        targetSlide: null,
+        topic: '',
+      };
+    }
+  }
+  if (hasAnyPhrase(cmd, ['spotlight', 'activate spotlight', 'activate the spotlight', 'enable spotlight', 'turn on spotlight', 'spotlight mode'])) {
     return { intent: 'TOGGLE_SPOTLIGHT', category: INTENT_CATEGORIES.PRESENTATION_CONTROL, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
   }
   if (hasAnyPhrase(cmd, ['repeat last command', 'do that again', 'repeat that']) || cmd === 'again') {
@@ -619,14 +748,32 @@ function classifyClause(clauseText, norm, context = {}) {
   }
 
   // Zoom controls
-  if (hasAnyPhrase(cmd, ['reset zoom', 'zoom reset', 'normal size', 'normal view', 'back to normal', 'original size', 'default zoom'])) {
+  if (hasAnyPhrase(cmd, ['reset zoom', 'reset the zoom', 'zoom reset', 'normal size', 'normal view', 'back to normal', 'original size', 'default zoom', 'fit to screen', '100 percent zoom'])) {
     return { intent: 'ZOOM_RESET', category: INTENT_CATEGORIES.PRESENTATION_NAVIGATION, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
   }
-  if (zoomWords && hasAnyPhrase(cmd, ['out', 'smaller', 'away', 'reduce', 'decrease', 'shrink'])) {
-    return { intent: 'ZOOM_OUT', category: INTENT_CATEGORIES.PRESENTATION_NAVIGATION, confidence: 0.91, entities: {}, targetSlide: null, topic: '' };
+  if (
+    hasAnyPhrase(cmd, [
+      'zoom out', 'zoom out the page', 'decrease zoom', 'decrease the zoom', 'reduce zoom', 'reduce the zoom',
+      'shrink presentation', 'shrink the presentation', 'shrink slide', 'shrink the slide',
+      'make everything smaller', 'make page smaller', 'make the page smaller',
+      'make presentation smaller', 'make the presentation smaller', 'make slide smaller', 'make the slide smaller',
+      'make it smaller', 'make this smaller',
+    ]) ||
+    (zoomWords && hasAnyPhrase(cmd, ['out', 'smaller', 'away', 'reduce', 'decrease', 'shrink']))
+  ) {
+    return { intent: 'ZOOM_OUT', category: INTENT_CATEGORIES.PRESENTATION_NAVIGATION, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
   }
-  if (zoomWords && hasAnyPhrase(cmd, ['in', 'closer', 'bigger', 'larger', 'increase', 'more'])) {
-    return { intent: 'ZOOM_IN', category: INTENT_CATEGORIES.PRESENTATION_NAVIGATION, confidence: 0.91, entities: {}, targetSlide: null, topic: '' };
+  if (
+    hasAnyPhrase(cmd, [
+      'zoom in', 'zoom in the page', 'increase zoom', 'increase the zoom',
+      'enlarge presentation', 'enlarge the presentation', 'enlarge slide', 'enlarge the slide', 'enlarge the page',
+      'magnify slide', 'magnify the slide', 'magnify the page',
+      'make the page bigger', 'make page bigger', 'make the presentation bigger', 'make presentation bigger',
+      'make everything bigger', 'make slide bigger', 'make the slide bigger', 'make it bigger', 'make it larger',
+    ]) ||
+    (zoomWords && hasAnyPhrase(cmd, ['in', 'closer', 'bigger', 'larger', 'increase', 'more', 'enlarge', 'magnify']))
+  ) {
+    return { intent: 'ZOOM_IN', category: INTENT_CATEGORIES.PRESENTATION_NAVIGATION, confidence: 0.92, entities: {}, targetSlide: null, topic: '' };
   }
 
   // History back

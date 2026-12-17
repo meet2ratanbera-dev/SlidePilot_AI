@@ -1,14 +1,53 @@
 import { MESSAGE_TYPES } from './utils/constants.js';
 import { escapeHtml } from './utils/helpers.js';
+import { getRenderedSlideContentRect } from './utils/slide-geometry.js';
 
 const stage = document.querySelector('#stage');
 const title = document.querySelector('#title');
 const loading = document.querySelector('#loading');
 const controls = document.querySelector('#slideControls');
 const pageCount = document.querySelector('#pageCount');
+const projectorOverlays = document.querySelector('#projectorOverlays');
 const laserDot = document.querySelector('#laserDot');
 const spotlightLayer = document.querySelector('#spotlightLayer');
 const annotationLayer = document.querySelector('#annotationLayer');
+let lastAnnotationState = { strokes: [], draftStroke: null };
+
+function syncProjectorOverlayBounds() {
+  if (!projectorOverlays || !stage) return;
+  const slideEl = stage.querySelector('canvas, svg');
+  if (!slideEl) {
+    projectorOverlays.style.left = '';
+    projectorOverlays.style.top = '';
+    projectorOverlays.style.width = '';
+    projectorOverlays.style.height = '';
+    return;
+  }
+  const rect = getRenderedSlideContentRect(stage, slideEl);
+  projectorOverlays.style.left = `${Math.round(rect.left)}px`;
+  projectorOverlays.style.top = `${Math.round(rect.top)}px`;
+  projectorOverlays.style.width = `${Math.max(1, Math.round(rect.width))}px`;
+  projectorOverlays.style.height = `${Math.max(1, Math.round(rect.height))}px`;
+  projectorOverlays.style.right = 'auto';
+  projectorOverlays.style.bottom = 'auto';
+
+  if (annotationLayer) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(320, Math.round(rect.width * dpr));
+    const targetH = Math.max(180, Math.round(rect.height * dpr));
+    if (annotationLayer.width !== targetW || annotationLayer.height !== targetH) {
+      annotationLayer.width = targetW;
+      annotationLayer.height = targetH;
+      if (annotationRenderer && (lastAnnotationState.strokes.length || lastAnnotationState.draftStroke)) {
+        annotationRenderer.renderStrokesToCanvas(
+          annotationLayer,
+          lastAnnotationState.strokes,
+          lastAnnotationState.draftStroke
+        );
+      }
+    }
+  }
+}
 
 let presentation = null;
 let pdfDocument = null;
@@ -149,15 +188,25 @@ window.addEventListener('message', async event => {
     return;
   }
   if (data.type === MESSAGE_TYPES.LASER) {
+    syncProjectorOverlayBounds();
     laserDot.classList.toggle('hidden', !(data.active && data.visible));
+    laserDot.classList.toggle('cursor-preview', Boolean(data.cursorOnly));
     laserDot.style.left = `${(data.x ?? 0.5) * 100}%`;
     laserDot.style.top = `${(data.y ?? 0.5) * 100}%`;
-    const size = data.pxSize || 16;
+    const size = data.cursorOnly ? 14 : (data.pxSize || 16);
     laserDot.style.width = `${size}px`;
     laserDot.style.height = `${size}px`;
+    if (data.cursorOnly && data.color) {
+      laserDot.style.background = data.color;
+      laserDot.style.boxShadow = `0 0 0 3px rgba(255,255,255,0.85), 0 0 12px ${data.color}`;
+    } else {
+      laserDot.style.background = '';
+      laserDot.style.boxShadow = '';
+    }
     return;
   }
   if (data.type === MESSAGE_TYPES.SPOTLIGHT) {
+    syncProjectorOverlayBounds();
     spotlightLayer.classList.toggle('hidden', !data.active);
     if (data.active) {
       const xPct = (data.x ?? 0.5) * 100;
@@ -168,7 +217,9 @@ window.addEventListener('message', async event => {
     return;
   }
   if (data.type === MESSAGE_TYPES.ANNOTATION) {
+    syncProjectorOverlayBounds();
     const strokes = data.strokes || [];
+    lastAnnotationState = { strokes, draftStroke: data.draftStroke || null };
     if (!strokes.length && !data.draftStroke && !annotationRenderer) return;
     const { renderStrokesToCanvas } = await getAnnotationRenderer();
     renderStrokesToCanvas(annotationLayer, strokes, data.draftStroke || null);
@@ -253,6 +304,7 @@ async function renderCurrentSlide() {
     });
     document.querySelector('#previous').disabled = slideIndex === 0;
     document.querySelector('#next').disabled = slideIndex === pdfDocument.numPages - 1;
+    requestAnimationFrame(syncProjectorOverlayBounds);
     return;
   }
 
@@ -278,6 +330,7 @@ async function renderCurrentSlide() {
   });
   document.querySelector('#previous').disabled = slideIndex === 0;
   document.querySelector('#next').disabled = slideIndex === presentation.slides.length - 1;
+  requestAnimationFrame(syncProjectorOverlayBounds);
 }
 
 async function moveSlide(delta) {
@@ -373,6 +426,7 @@ function panView(horizontal, vertical) {
     panX = Math.max(-maxX, Math.min(maxX, panX));
     panY = Math.max(-maxY, Math.min(maxY, panY));
     canvas.style.transform = `translate(${panX}px, ${panY}px)`;
+    requestAnimationFrame(syncProjectorOverlayBounds);
     return;
   }
   const svg = stage.querySelector('svg');
@@ -384,6 +438,7 @@ function panView(horizontal, vertical) {
   const x = Math.max(base.x, Math.min(base.x + base.width - current[2], current[0] + stepX));
   const y = Math.max(base.y, Math.min(base.y + base.height - current[3], current[1] + stepY));
   svg.setAttribute('viewBox', `${x} ${y} ${current[2]} ${current[3]}`);
+  requestAnimationFrame(syncProjectorOverlayBounds);
 }
 
 function panByPixels(dx, dy) {

@@ -22,6 +22,7 @@ export function createAnnotationController(onChange) {
       active: state.active,
       tool: state.tool,
       color: state.color,
+      width: state.width,
       slideNumber,
       strokes: getStrokes(slideNumber),
       draftStroke: state.draftStroke,
@@ -34,6 +35,7 @@ export function createAnnotationController(onChange) {
         active: state.active,
         tool: state.tool,
         color: state.color,
+        width: state.width,
         strokes: getStrokes(slideNumber),
         draftStroke: state.draftStroke,
       };
@@ -51,8 +53,19 @@ export function createAnnotationController(onChange) {
       }
     },
     setColor(color, slideNumber = 1) {
-      state.color = color;
+      if (color) {
+        state.color = color;
+        emit(slideNumber);
+      }
+    },
+    setWidth(width, slideNumber = 1) {
+      const next = Math.max(1, Math.min(18, Number(width) || 3));
+      state.width = next;
       emit(slideNumber);
+      return state.width;
+    },
+    adjustWidth(delta, slideNumber = 1) {
+      return this.setWidth(state.width + Number(delta || 0), slideNumber);
     },
     beginStroke(slideNumber, x, y) {
       if (!state.active) return;

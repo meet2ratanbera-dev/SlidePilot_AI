@@ -73,6 +73,7 @@ const state = {
   currentPage: 'dashboardPage',
   presentations: [],
   loadingLibrary: true,
+  cloudSyncError: '',
   filter: { search: '', fileType: 'all', category: 'all', favouritesOnly: false, sortBy: 'lastOpened' },
   activeDeckMeta: null,
   extractedDeck: null,
@@ -90,6 +91,7 @@ const state = {
   accountSetupMode: false,
   nluDebugMode: false,
   lastNluDebug: null,
+  previewZoom: 1,
   remoteHostSession: null,
   remoteTransport: null,
   remoteModal: null,
@@ -180,6 +182,7 @@ async function ensurePresenterConsoleLoaded() {
     },
     onPenTool: tool => annotationCtrl.setTool(tool, presentationMgr.getState().current),
     onPenColor: color => annotationCtrl.setColor(color, presentationMgr.getState().current),
+    onPenWidth: width => annotationCtrl.setWidth(width, presentationMgr.getState().current),
     onPenDown: (slide, x, y) => annotationCtrl.beginStroke(slide, x, y),
     onPenMove: (slide, x, y) => annotationCtrl.extendStroke(slide, x, y),
     onPenUp: slide => annotationCtrl.endStroke(slide),
@@ -311,6 +314,68 @@ async function executeNluAction(action) {
     annotationCtrl.toggle(undefined, presentationMgr.getState().current);
     return { ok: true, current };
   }
+  if (action.type === 'SLIDEPILOT_PEN_TOOL') {
+    await ensureToolsLoaded();
+    const slideNum = presentationMgr.getState().current || 1;
+    if (laserCtrl.getState().active && action.active !== false) laserCtrl.toggle(false);
+    if (action.active !== undefined) annotationCtrl.toggle(Boolean(action.active), slideNum);
+    else if (!annotationCtrl.getState(slideNum).active) annotationCtrl.toggle(true, slideNum);
+    if (action.tool) annotationCtrl.setTool(action.tool, slideNum);
+    if (action.color) annotationCtrl.setColor(action.color, slideNum);
+    if (action.width !== undefined) annotationCtrl.setWidth(action.width, slideNum);
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_PEN_WIDTH') {
+    await ensureToolsLoaded();
+    const slideNum = presentationMgr.getState().current || 1;
+    if (!annotationCtrl.getState(slideNum).active) annotationCtrl.toggle(true, slideNum);
+    if (action.tool) annotationCtrl.setTool(action.tool, slideNum);
+    const nextWidth = annotationCtrl.adjustWidth(action.delta || 2, slideNum);
+    return { ok: true, current, width: nextWidth };
+  }
+  if (action.type === 'SLIDEPILOT_MIC') {
+    if (action.muted) {
+      voiceCtrl.stop();
+    } else {
+      voiceCtrl.start();
+    }
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_OPEN_PAGE') {
+    openPage(action.page || 'settingsPage');
+    return { ok: true, current };
+  }
+  if (action.type === 'SLIDEPILOT_SHOW_CONTROLS') {
+    if (presentationMgr.isPresenting()) {
+      consoleMount.classList.remove('hidden');
+      consoleMount.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return { ok: true, current };
+    }
+    if (state.activeDeckMeta || state.presentations[0]) {
+      await launchPresentation(state.activeDeckMeta?.id || state.presentations[0].id);
+      const st = presentationMgr.getState();
+      return { ok: true, current: st.current, total: st.total, isPresenting: true };
+    }
+    return { ok: false, error: 'Upload or select a presentation first to open presentation controls.' };
+  }
+  if (action.type === 'SLIDEPILOT_ZOOM') {
+    if (presentationMgr.isPresenting()) {
+      presentationMgr.zoomBy(action.value || 1.25);
+      return { ok: true, current, target: 'projector' };
+    }
+    state.previewZoom = Math.max(0.6, Math.min(2.5, Number((state.previewZoom * (action.value || 1.25)).toFixed(2))));
+    renderActivePage();
+    return { ok: true, current, target: 'preview', zoom: state.previewZoom };
+  }
+  if (action.type === 'SLIDEPILOT_ZOOM_RESET') {
+    if (presentationMgr.isPresenting()) {
+      presentationMgr.resetZoom();
+      return { ok: true, current, target: 'projector' };
+    }
+    state.previewZoom = 1;
+    renderActivePage();
+    return { ok: true, current, target: 'preview', zoom: 1 };
+  }
   if (action.type === 'SLIDEPILOT_CLEAR_ANNOTATIONS') {
     await ensureToolsLoaded();
     annotationCtrl.clearSlide(presentationMgr.getState().current || 1);
@@ -329,7 +394,9 @@ async function executeNluAction(action) {
   if (action.type === 'SLIDEPILOT_NAV') {
     const next = Math.max(1, Math.min(total || 1, current + Number(action.delta || 0)));
     state.aiSlideNumber = next;
+    state.previewZoom = 1;
     if (presentationMgr.isPresenting()) presentationMgr.sendAction(action);
+    else renderActivePage();
     const title = state.extractedDeck?.slides?.[next - 1]?.title || '';
     return { ok: true, current: next, total, currentSlideTitle: title };
   }
@@ -339,7 +406,9 @@ async function executeNluAction(action) {
       return { ok: false, error: `Slide ${target} does not exist (1–${total}).` };
     }
     state.aiSlideNumber = target;
+    state.previewZoom = 1;
     if (presentationMgr.isPresenting()) presentationMgr.sendAction({ type: 'SLIDEPILOT_GOTO', page: target });
+    else renderActivePage();
     const title = state.extractedDeck?.slides?.[target - 1]?.title || '';
     return { ok: true, current: target, total, currentSlideTitle: title };
   }
@@ -351,6 +420,8 @@ async function executeNluAction(action) {
     if (presentationMgr.isPresenting()) presentationMgr.sendAction(action);
     if (match) {
       state.aiSlideNumber = match.slideNumber;
+      state.previewZoom = 1;
+      if (!presentationMgr.isPresenting()) renderActivePage();
       return { ok: true, found: true, current: match.slideNumber, total, currentSlideTitle: match.title };
     }
     return { ok: true, found: false, current };
@@ -560,17 +631,29 @@ async function refreshLibrary() {
     fileManager.list(state.user.id, state.filter),
     databaseService.getStorageUsage(state.user.id).catch(() => ({ deckCount: 0, totalBytes: 0 })),
   ]);
+  const cloudErr = storageService.getLastError();
+  state.cloudSyncError = cloudErr?.message || '';
   state.presentations = decks;
   state.storageUsage = usage;
   state.loadingLibrary = false;
+  if (state.cloudSyncError && state.storageMode === 'cloud') {
+    showToast(state.cloudSyncError, { type: 'warning', duration: 6000 });
+  }
   renderActivePage();
 }
 
 async function selectDeckContext(deckId) {
   if (!deckId || !state.user) return null;
-  const loaded = await fileManager.loadPlayableFile(state.user.id, deckId);
+  let loaded = null;
+  try {
+    loaded = await fileManager.loadPlayableFile(state.user.id, deckId);
+  } catch (err) {
+    showToast(err?.message || 'Could not retrieve presentation from storage.', { type: 'error', duration: 6000 });
+    return null;
+  }
   if (!loaded) {
-    showToast('Could not locate this presentation file.', { type: 'error' });
+    const cloudErr = storageService.getLastError();
+    showToast(cloudErr?.message || 'Could not locate this presentation file.', { type: 'error' });
     return null;
   }
   state.activeDeckMeta = loaded.metadata;
@@ -578,10 +661,25 @@ async function selectDeckContext(deckId) {
   if (state.extractedDeck.totalSlides && !loaded.metadata.slideCount) {
     await fileManager.updateSlideCount(state.user.id, deckId, state.extractedDeck.totalSlides);
   }
-  const savedNotes = await databaseService.getSpeakerNotes(deckId, state.user.id);
+  let savedNotes = await databaseService.getSpeakerNotes(deckId, state.user.id);
+  if ((!savedNotes || !Object.keys(savedNotes.notesBySlide || {}).length) && state.storageMode === 'cloud') {
+    const cloudNotes = await storageService.getSpeakerNotesFromCloud(deckId).catch(() => null);
+    if (cloudNotes?.notesBySlide && Object.keys(cloudNotes.notesBySlide).length) {
+      await databaseService.saveSpeakerNotes(deckId, cloudNotes.notesBySlide, state.user.id).catch(() => {});
+      savedNotes = cloudNotes;
+    }
+  }
   state.customNotesMap = savedNotes?.notesBySlide || {};
   state.aiSlideNumber = 1;
-  state.aiMessages = await aiAssistant.loadMessages(deckId, state.user.id);
+  let chatMsgs = await aiAssistant.loadMessages(deckId, state.user.id);
+  if (!chatMsgs.length && state.storageMode === 'cloud') {
+    const cloudChats = await storageService.getChatHistoryFromCloud(deckId).catch(() => null);
+    if (cloudChats?.length) {
+      await databaseService.saveChatHistory(deckId, cloudChats, state.user.id).catch(() => {});
+      chatMsgs = cloudChats;
+    }
+  }
+  state.aiMessages = chatMsgs;
   return loaded;
 }
 
@@ -608,7 +706,13 @@ async function handleFileUpload(file, category = 'General') {
     state.aiSlideNumber = 1;
     state.aiMessages = [];
     await refreshLibrary();
-    showToast(`Imported “${meta.name}” (${extracted.totalSlides} slides).`, { type: 'success' });
+    if (state.storageMode === 'cloud' && meta.cloudError) {
+      showToast(`Saved locally, but Cloud Sync failed: ${meta.cloudError}`, { type: 'warning', duration: 7000 });
+    } else if (state.storageMode === 'cloud' && meta.cloudSynced) {
+      showToast(`Uploaded & synced “${meta.name}” to Cloud (${extracted.totalSlides} slides).`, { type: 'success' });
+    } else {
+      showToast(`Imported “${meta.name}” (${extracted.totalSlides} slides).`, { type: 'success' });
+    }
     return meta.id;
   } catch (err) {
     showToast(err.message || 'Could not import this file.', { type: 'error' });
@@ -900,6 +1004,21 @@ function buildSlidePreviewPayload(slideNum) {
   return payload;
 }
 
+function getActiveSlideAspectRatio() {
+  try {
+    const svg = document.querySelector('#pcPreviewFrame svg');
+    if (svg) {
+      const vb = (svg.getAttribute('viewBox') || '').trim().split(/[ ,]+/).map(Number);
+      if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) return Number((vb[2] / vb[3]).toFixed(4));
+    }
+    const img = document.querySelector('#pcPreviewFrame img');
+    if (img?.naturalWidth > 0 && img?.naturalHeight > 0) {
+      return Number((img.naturalWidth / img.naturalHeight).toFixed(4));
+    }
+  } catch {}
+  return 16 / 9;
+}
+
 function buildRemoteHostState(
   slideState = presentationMgr.getState(),
   timers = presentationMgr.getTimers(),
@@ -917,6 +1036,7 @@ function buildRemoteHostState(
     paused: Boolean(slideState.paused),
     screenMode: slideState.screenMode || 'normal',
     totalElapsedSec: timers?.totalElapsedSec || 0,
+    slideAspectRatio: getActiveSlideAspectRatio(),
   };
   if (includePreviews) {
     payload.currentPreview = buildSlidePreviewPayload(current);
@@ -941,10 +1061,12 @@ async function handleIncomingRemoteCommand(command) {
   }
   if (command.type === 'SLIDEPILOT_PEN_TOOL') {
     await ensureToolsLoaded();
-    if (laserCtrl.getState().active) laserCtrl.toggle(false);
-    annotationCtrl.toggle(Boolean(command.active), presentationMgr.getState().current || 1);
-    if (command.tool) annotationCtrl.setTool(command.tool, presentationMgr.getState().current || 1);
-    if (command.color) annotationCtrl.setColor(command.color, presentationMgr.getState().current || 1);
+    const slideNum = presentationMgr.getState().current || 1;
+    if (laserCtrl.getState().active && command.active !== false) laserCtrl.toggle(false);
+    annotationCtrl.toggle(Boolean(command.active), slideNum);
+    if (command.tool) annotationCtrl.setTool(command.tool, slideNum);
+    if (command.color) annotationCtrl.setColor(command.color, slideNum);
+    if (command.width !== undefined) annotationCtrl.setWidth(command.width, slideNum);
     return;
   }
   if (command.type === 'SLIDEPILOT_PEN_STROKE') {
@@ -953,6 +1075,9 @@ async function handleIncomingRemoteCommand(command) {
     if (!annotationCtrl.getState(slideNum).active && ['down', 'move'].includes(command.action)) {
       annotationCtrl.toggle(true, slideNum);
     }
+    if (command.tool) annotationCtrl.setTool(command.tool, slideNum);
+    if (command.color) annotationCtrl.setColor(command.color, slideNum);
+    if (command.width !== undefined) annotationCtrl.setWidth(command.width, slideNum);
     if (command.action === 'down') annotationCtrl.beginStroke(slideNum, command.x, command.y);
     else if (command.action === 'move') annotationCtrl.extendStroke(slideNum, command.x, command.y);
     else if (command.action === 'up') annotationCtrl.endStroke(slideNum);
@@ -1288,6 +1413,7 @@ async function renderActivePage() {
       activeDeckId: state.activeDeckMeta?.id,
       filterState: state.filter,
       loading: state.loadingLibrary,
+      cloudError: state.cloudSyncError,
       onFilterChange: nextFilter => {
         state.filter = nextFilter;
         refreshLibrary();
@@ -1365,6 +1491,7 @@ async function renderActivePage() {
       voiceState: voiceCtrl.getState(),
       nluDebugMode: state.nluDebugMode,
       lastNluDebug: state.lastNluDebug,
+      previewZoom: state.previewZoom,
       isSending: state.aiSending,
       lastError: state.aiError,
       onSelectDeck: async id => {
@@ -1882,8 +2009,12 @@ async function loadAuthenticatedWorkspace() {
   state.rehearsals = rehearsals;
   state.presentations = decks;
   state.storageUsage = usage;
+  state.cloudSyncError = storageService.getLastError()?.message || '';
   state.loadingLibrary = false;
 
+  if (state.cloudSyncError && state.storageMode === 'cloud') {
+    showToast(state.cloudSyncError, { type: 'warning', duration: 6000 });
+  }
   if (decks[0]) {
     await selectDeckContext(decks[0].id).catch(() => {});
   }

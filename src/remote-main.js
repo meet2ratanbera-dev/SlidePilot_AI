@@ -1,9 +1,18 @@
 import { escapeHtml, formatDuration } from './utils/helpers.js';
 import { createSmartphoneTransport, fetchWithTimeout, normalizeBackendOrigin } from './services/remote-transport.js';
+import { PEN_COLORS, renderStrokesToCanvas } from './modules/annotation-renderer.js';
+import {
+  applyCalibration,
+  clamp01,
+  clientPointToNormalizedSlide,
+  computeTwoPointCalibration,
+  getRenderedSlideContentRect,
+} from './utils/slide-geometry.js';
 import logoUrl from '../slidepilotai-logo.svg';
 
 const root = document.querySelector('#remoteApp');
-const PEN_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#34d399'];
+const REMOTE_COLORS = [...PEN_COLORS, '#fb923c'];
+const CALIBRATION_STORAGE_KEY = 'slidepilot-remote-calibration';
 
 function getInitialBackendOrigin() {
   try {
@@ -13,12 +22,34 @@ function getInitialBackendOrigin() {
   return window.location.origin;
 }
 
+function loadCalibration() {
+  try {
+    const raw = localStorage.getItem(CALIBRATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Number.isFinite(parsed.scaleX) && Number.isFinite(parsed.scaleY)) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function saveCalibration(calib) {
+  try {
+    if (calib) localStorage.setItem(CALIBRATION_STORAGE_KEY, JSON.stringify(calib));
+    else localStorage.removeItem(CALIBRATION_STORAGE_KEY);
+  } catch {}
+}
+
 let session = null; // { sessionId, deviceId, remoteToken, deviceName, status, state }
 let transport = null;
 let backendOrigin = getInitialBackendOrigin();
 let theme = localStorage.getItem('slidepilot-remote-theme') || 'dark';
-let pointerMode = 'laser'; // 'laser' | 'freehand' | 'highlighter' | 'eraser' | 'spotlight'
-let penColor = PEN_COLORS[0];
+let pointerMode = 'laser'; // 'laser' | 'freehand' | 'highlighter' | 'eraser'
+let interactionMode = 'direct'; // 'direct' | 'trackpad'
+let penColor = REMOTE_COLORS[0];
+let penWidth = 4;
+let trackpadDrawLocked = false;
 let showNotes = true;
 let showQrScanner = false;
 let confirmEndPending = false;
@@ -27,6 +58,14 @@ let statusMessage = '';
 let wakeLock = null;
 let qrStream = null;
 let qrScanTimer = null;
+
+// Pointer indicator & local drawing preview state per slide
+let cursorPos = { x: 0.5, y: 0.5, visible: false };
+let calibration = loadCalibration();
+let calibrationStep = 0; // 0 = off, 1 = tap P1 (0.15, 0.15), 2 = tap P2 (0.85, 0.85)
+let calibrationFirstTap = null;
+const localStrokesBySlide = new Map();
+let localDraftStroke = null;
 
 function applyTheme() {
   document.body.classList.toggle('light', theme === 'light');
@@ -214,6 +253,7 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
           prev.notes !== nextState.notes ||
           Boolean(prev.paused) !== Boolean(nextState.paused) ||
           prev.screenMode !== nextState.screenMode ||
+          prev.slideAspectRatio !== nextState.slideAspectRatio ||
           nextState.currentPreview !== undefined ||
           nextState.nextPreview !== undefined;
         session.state = { ...prev, ...nextState };
@@ -258,8 +298,49 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
 
 async function sendRemoteCommand(command) {
   if (!transport || session?.status !== 'approved') return;
-  haptic(12);
+  if (!['SLIDEPILOT_LASER', 'SLIDEPILOT_PEN_STROKE'].includes(command?.type)) {
+    haptic(12);
+  }
   await transport.sendCommand(command);
+}
+
+function getLocalStrokes(slideNum) {
+  return localStrokesBySlide.get(slideNum) || [];
+}
+
+function redrawLocalPadCanvas() {
+  const pad = root.querySelector('#remTouchpad');
+  const canvas = root.querySelector('#remStrokeCanvas');
+  const cursorDot = root.querySelector('#remCursorDot');
+  if (!pad || !canvas) return;
+
+  const contentRect = getRenderedSlideContentRect(pad, pad.querySelector('.remote-pad-bg img'));
+  const padRect = pad.getBoundingClientRect();
+  const relLeft = contentRect.left - padRect.left;
+  const relTop = contentRect.top - padRect.top;
+
+  canvas.style.left = `${relLeft}px`;
+  canvas.style.top = `${relTop}px`;
+  canvas.style.width = `${contentRect.width}px`;
+  canvas.style.height = `${contentRect.height}px`;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const targetW = Math.max(240, Math.round(contentRect.width * dpr));
+  const targetH = Math.max(135, Math.round(contentRect.height * dpr));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  const slideNum = session?.state?.current || 1;
+  renderStrokesToCanvas(canvas, getLocalStrokes(slideNum), localDraftStroke);
+
+  if (cursorDot) {
+    cursorDot.classList.toggle('hidden', !cursorPos.visible);
+    cursorDot.style.left = `${relLeft + cursorPos.x * contentRect.width}px`;
+    cursorDot.style.top = `${relTop + cursorPos.y * contentRect.height}px`;
+    cursorDot.style.background = pointerMode === 'laser' ? 'rgba(244, 63, 94, 0.7)' : penColor;
+  }
 }
 
 function renderConnectionScreen() {
@@ -358,7 +439,7 @@ function renderPreviewContent(preview, fallbackLabel) {
   }
   if (preview?.title || preview?.text) {
     return `
-      <div style="text-align:left;width:100%;overflow:hidden;">
+      <div style="text-align:left;width:100%;overflow:hidden;padding:10px;">
         <strong style="font-size:13px;color:#f8fafc;">${escapeHtml(preview.title || fallbackLabel)}</strong>
         <p style="margin:6px 0 0;font-size:11px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(preview.text || '')}</p>
       </div>
@@ -372,8 +453,10 @@ function renderControllerScreen() {
   const current = st.current || 1;
   const total = Math.max(1, st.total || 1);
   const progressPct = Math.round((current / total) * 100);
+  const aspectRatio = Number(st.slideAspectRatio) > 0 ? Number(st.slideAspectRatio) : 16 / 9;
   const badgeClass = connectionStatus === 'connected' ? 'badge-success' : 'badge-warning';
   const badgeText = connectionStatus === 'connected' ? '● Live' : '◌ Reconnecting';
+  const showColorAndWidth = ['freehand', 'highlighter'].includes(pointerMode);
 
   root.innerHTML = `
     <header class="remote-header">
@@ -439,29 +522,98 @@ function renderControllerScreen() {
           ${showNotes ? `<div class="remote-notes-box">${escapeHtml(st.notes?.trim() || 'No speaker notes for this slide.')}</div>` : ''}
         </section>
 
-        <!-- Pointer & Annotation Tools -->
+        <!-- Pointer & Precision Annotation Touchpad -->
         <section class="card" style="padding:12px;display:grid;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12px;letter-spacing:0.05em;color:var(--muted);">POINTER &amp; ANNOTATION PAD</strong>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button class="btn btn-sm ${interactionMode === 'direct' ? 'btn-primary' : ''}" id="remModeDirectBtn" type="button" title="Draw directly over slide preview">Direct Draw</button>
+              <button class="btn btn-sm ${interactionMode === 'trackpad' ? 'btn-primary' : ''}" id="remModeTrackpadBtn" type="button" title="Relative finger trackpad">Trackpad</button>
+            </div>
+          </div>
+
           <div class="remote-tools-bar">
-            <button class="btn btn-sm ${pointerMode === 'laser' ? 'btn-primary' : ''}" type="button" data-pad-mode="laser">🔴 Laser</button>
+            <button class="btn btn-sm ${pointerMode === 'laser' ? 'btn-primary' : ''}" type="button" data-pad-mode="laser">🔴 Pointer</button>
             <button class="btn btn-sm ${pointerMode === 'freehand' ? 'btn-primary' : ''}" type="button" data-pad-mode="freehand">✏️ Pen</button>
             <button class="btn btn-sm ${pointerMode === 'highlighter' ? 'btn-primary' : ''}" type="button" data-pad-mode="highlighter">🖍 Highlight</button>
             <button class="btn btn-sm ${pointerMode === 'eraser' ? 'btn-primary' : ''}" type="button" data-pad-mode="eraser">⌫ Eraser</button>
           </div>
 
-          ${['freehand', 'highlighter'].includes(pointerMode) ? `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <div style="display:flex;gap:6px;">
-                ${PEN_COLORS.map(c => `<button class="color-swatch ${penColor === c ? 'active' : ''}" type="button" data-rem-color="${c}" style="background:${c};width:24px;height:24px;" aria-label="Color ${c}"></button>`).join('')}
+          ${showColorAndWidth ? `
+            <div style="display:grid;gap:8px;padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;gap:6px;">
+                  ${REMOTE_COLORS.map(c => `<button class="color-swatch ${penColor === c ? 'active' : ''}" type="button" data-rem-color="${c}" style="background:${c};width:26px;height:26px;" aria-label="Color ${c}"></button>`).join('')}
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-sm" id="remPenUndo" type="button">Undo</button>
+                  <button class="btn btn-danger btn-sm" id="remPenClear" type="button">Clear</button>
+                </div>
               </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;">
+                <span>Thickness: <strong>${penWidth}px</strong></span>
+                <div style="display:flex;gap:4px;align-items:center;">
+                  ${[
+                    { label: 'Thin', val: 2 },
+                    { label: 'Med', val: 4 },
+                    { label: 'Thick', val: 8 },
+                  ].map(p => `<button class="btn btn-sm ${penWidth === p.val ? 'btn-primary' : ''}" type="button" data-rem-width="${p.val}" style="padding:3px 8px;font-size:11px;">${p.label}</button>`).join('')}
+                  <input id="remWidthSlider" type="range" min="1" max="14" step="1" value="${penWidth}" aria-label="Stroke thickness" style="width:84px;" />
+                </div>
+              </div>
+            </div>
+          ` : `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span style="font-size:11.5px;color:var(--muted);">
+                ${pointerMode === 'eraser' ? 'Drag over strokes to erase' : 'Drag to move live pointer on slide'}
+              </span>
               <div style="display:flex;gap:6px;">
                 <button class="btn btn-sm" id="remPenUndo" type="button">Undo</button>
                 <button class="btn btn-danger btn-sm" id="remPenClear" type="button">Clear</button>
               </div>
             </div>
+          `}
+
+          ${interactionMode === 'trackpad' && ['freehand', 'highlighter', 'eraser'].includes(pointerMode) ? `
+            <button class="btn btn-sm ${trackpadDrawLocked ? 'btn-primary' : ''}" id="remTrackpadDrawToggle" type="button">
+              ${trackpadDrawLocked ? '● Drawing Active (Tap to Move Cursor Only)' : '○ Cursor Move Only (Tap to Draw Strokes)'}
+            </button>
           ` : ''}
 
-          <div class="remote-touchpad" id="remTouchpad">
-            Drag here to control <strong>${escapeHtml(pointerMode)}</strong> on the laptop &amp; projector
+          <div class="remote-touchpad" id="remTouchpad" style="aspect-ratio:${aspectRatio};">
+            <div class="remote-pad-stage">
+              <div class="remote-pad-bg ${interactionMode === 'trackpad' ? 'is-trackpad' : ''}">
+                ${renderPreviewContent(st.currentPreview, st.title || `Slide ${current}`)}
+              </div>
+              <canvas class="remote-stroke-canvas" id="remStrokeCanvas"></canvas>
+              <div class="remote-cursor-dot ${cursorPos.visible ? '' : 'hidden'}" id="remCursorDot"></div>
+              <span class="remote-pad-hint">
+                ${interactionMode === 'direct'
+                  ? `Direct ${escapeHtml(pointerMode)} on slide`
+                  : `Trackpad (${trackpadDrawLocked || pointerMode === 'laser' ? 'active' : 'cursor'})`}
+              </span>
+            </div>
+
+            ${calibrationStep > 0 ? `
+              <div class="remote-calib-overlay" id="remCalibOverlay">
+                <div class="remote-calib-target" style="left:${calibrationStep === 1 ? '15%' : '85%'};top:${calibrationStep === 1 ? '15%' : '85%'};"></div>
+                <div style="display:grid;gap:8px;max-width:260px;">
+                  <strong style="font-size:13px;">Touchpad Calibration (${calibrationStep}/2)</strong>
+                  <span style="font-size:11.5px;color:#cbd5e1;">
+                    Tap the glowing ${calibrationStep === 1 ? 'top-left' : 'bottom-right'} target circle accurately.
+                  </span>
+                  <button class="btn btn-sm" id="remCalibCancelBtn" type="button" style="margin:0 auto;">Cancel</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--muted);">
+            <span>${calibration ? '✓ Calibrated for this device' : 'Default 1:1 slide aspect mapping'}</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" id="remCalibrateBtn" type="button" style="padding:3px 8px;font-size:11px;">🎯 Calibrate</button>
+              ${calibration ? `<button class="btn btn-sm" id="remCalibResetBtn" type="button" style="padding:3px 8px;font-size:11px;">Reset</button>` : ''}
+            </div>
           </div>
 
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
@@ -487,6 +639,7 @@ function renderControllerScreen() {
   `;
 
   bindControllerEvents(st);
+  requestAnimationFrame(redrawLocalPadCanvas);
 }
 
 function bindControllerEvents(st) {
@@ -539,6 +692,19 @@ function bindControllerEvents(st) {
     }
   }, { passive: true });
 
+  root.querySelector('#remModeDirectBtn')?.addEventListener('click', () => {
+    interactionMode = 'direct';
+    render();
+  });
+  root.querySelector('#remModeTrackpadBtn')?.addEventListener('click', () => {
+    interactionMode = 'trackpad';
+    render();
+  });
+  root.querySelector('#remTrackpadDrawToggle')?.addEventListener('click', () => {
+    trackpadDrawLocked = !trackpadDrawLocked;
+    render();
+  });
+
   root.querySelectorAll('[data-pad-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
       pointerMode = btn.dataset.padMode;
@@ -546,7 +712,7 @@ function bindControllerEvents(st) {
         sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: false });
       } else {
         sendRemoteCommand({ type: 'SLIDEPILOT_LASER', active: false, visible: false, x: 0.5, y: 0.5 });
-        sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: pointerMode, color: penColor });
+        sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: pointerMode, color: penColor, width: penWidth });
       }
       render();
     });
@@ -555,13 +721,56 @@ function bindControllerEvents(st) {
   root.querySelectorAll('[data-rem-color]').forEach(btn => {
     btn.addEventListener('click', () => {
       penColor = btn.dataset.remColor;
-      sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: pointerMode, color: penColor });
+      sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: pointerMode, color: penColor, width: penWidth });
       render();
     });
   });
 
-  root.querySelector('#remPenUndo')?.addEventListener('click', () => sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'undo' }));
-  root.querySelector('#remPenClear')?.addEventListener('click', () => sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'clear' }));
+  root.querySelectorAll('[data-rem-width]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      penWidth = Number(btn.dataset.remWidth) || 4;
+      sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: pointerMode, color: penColor, width: penWidth });
+      render();
+    });
+  });
+  root.querySelector('#remWidthSlider')?.addEventListener('input', e => {
+    penWidth = Number(e.target.value) || 4;
+    sendRemoteCommand({ type: 'SLIDEPILOT_PEN_TOOL', active: true, tool: pointerMode, color: penColor, width: penWidth });
+    render();
+  });
+
+  root.querySelector('#remPenUndo')?.addEventListener('click', () => {
+    const slideNum = session?.state?.current || 1;
+    const arr = getLocalStrokes(slideNum);
+    if (arr.length) localStrokesBySlide.set(slideNum, arr.slice(0, -1));
+    redrawLocalPadCanvas();
+    sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'undo' });
+  });
+  root.querySelector('#remPenClear')?.addEventListener('click', () => {
+    const slideNum = session?.state?.current || 1;
+    localStrokesBySlide.delete(slideNum);
+    localDraftStroke = null;
+    redrawLocalPadCanvas();
+    sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'clear' });
+  });
+
+  root.querySelector('#remCalibrateBtn')?.addEventListener('click', () => {
+    calibrationStep = 1;
+    calibrationFirstTap = null;
+    render();
+  });
+  root.querySelector('#remCalibResetBtn')?.addEventListener('click', () => {
+    calibration = null;
+    saveCalibration(null);
+    statusMessage = '';
+    render();
+  });
+  root.querySelector('#remCalibCancelBtn')?.addEventListener('click', e => {
+    e.stopPropagation();
+    calibrationStep = 0;
+    calibrationFirstTap = null;
+    render();
+  });
 
   root.querySelector('#remBlackBtn')?.addEventListener('click', () => {
     const next = st.screenMode === 'black' ? 'normal' : 'black';
@@ -588,47 +797,155 @@ function bindControllerEvents(st) {
     sendRemoteCommand({ type: 'SLIDEPILOT_END_PRESENT' });
   });
 
-  // Real-time Touchpad for Laser / Pen / Highlighter / Eraser
+  // Unified Pointer-Events Touchpad (Direct Draw + Trackpad + Calibration + Visual Cursor)
   const pad = root.querySelector('#remTouchpad');
   let active = false;
   let lastSent = 0;
-  const toNorm = event => {
-    const rect = pad.getBoundingClientRect();
+  let lastTrackpadPt = null;
+
+  const mapPointer = event => {
+    const contentRect = getRenderedSlideContentRect(pad, pad.querySelector('.remote-pad-bg img'));
     return {
-      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+      contentRect,
+      rawNorm: {
+        x: clamp01((event.clientX - contentRect.left) / Math.max(1, contentRect.width)),
+        y: clamp01((event.clientY - contentRect.top) / Math.max(1, contentRect.height)),
+      },
+      mapped: clientPointToNormalizedSlide(event.clientX, event.clientY, contentRect, calibration),
     };
   };
 
   pad?.addEventListener('pointerdown', e => {
+    if (e.target.closest('#remCalibCancelBtn')) return;
+    const { contentRect, rawNorm, mapped } = mapPointer(e);
+
+    if (calibrationStep === 1) {
+      calibrationFirstTap = rawNorm;
+      calibrationStep = 2;
+      render();
+      return;
+    }
+    if (calibrationStep === 2) {
+      const nextCalib = computeTwoPointCalibration(calibrationFirstTap, rawNorm);
+      calibrationStep = 0;
+      calibrationFirstTap = null;
+      if (nextCalib) {
+        calibration = nextCalib;
+        saveCalibration(nextCalib);
+      }
+      render();
+      return;
+    }
+
     active = true;
-    pad.setPointerCapture(e.pointerId);
-    const { x, y } = toNorm(e);
-    if (pointerMode === 'laser') {
-      sendRemoteCommand({ type: 'SLIDEPILOT_LASER', active: true, visible: true, x, y });
+    try { pad.setPointerCapture?.(e.pointerId); } catch {}
+    const slideNum = session?.state?.current || 1;
+
+    if (interactionMode === 'trackpad') {
+      lastTrackpadPt = { x: e.clientX, y: e.clientY, w: Math.max(1, contentRect.width), h: Math.max(1, contentRect.height) };
+      cursorPos = { ...applyCalibration(cursorPos.x, cursorPos.y, null), visible: true };
     } else {
-      sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'down', x, y });
+      cursorPos = { x: mapped.x, y: mapped.y, visible: true };
+    }
+
+    const pt = { x: cursorPos.x, y: cursorPos.y };
+    const shouldDraw = pointerMode !== 'laser' && (interactionMode === 'direct' || trackpadDrawLocked);
+
+    if (shouldDraw) {
+      if (pointerMode !== 'eraser') {
+        localDraftStroke = {
+          tool: pointerMode,
+          color: penColor,
+          width: penWidth,
+          points: [pt],
+        };
+      }
+      redrawLocalPadCanvas();
+      sendRemoteCommand({
+        type: 'SLIDEPILOT_PEN_STROKE',
+        action: 'down',
+        tool: pointerMode,
+        color: penColor,
+        width: penWidth,
+        x: pt.x,
+        y: pt.y,
+      });
+    } else {
+      redrawLocalPadCanvas();
+      sendRemoteCommand({
+        type: 'SLIDEPILOT_LASER',
+        active: true,
+        visible: true,
+        cursorOnly: pointerMode !== 'laser',
+        color: penColor,
+        x: pt.x,
+        y: pt.y,
+      });
     }
   });
+
   pad?.addEventListener('pointermove', e => {
-    if (!active) return;
+    if (!active || calibrationStep > 0) return;
     const now = Date.now();
-    if (now - lastSent < 40) return;
+    if (now - lastSent < 18) return;
     lastSent = now;
-    const { x, y } = toNorm(e);
-    if (pointerMode === 'laser') {
-      sendRemoteCommand({ type: 'SLIDEPILOT_LASER', active: true, visible: true, x, y });
+
+    if (interactionMode === 'trackpad' && lastTrackpadPt) {
+      const dx = (e.clientX - lastTrackpadPt.x) / lastTrackpadPt.w;
+      const dy = (e.clientY - lastTrackpadPt.y) / lastTrackpadPt.h;
+      lastTrackpadPt = { ...lastTrackpadPt, x: e.clientX, y: e.clientY };
+      cursorPos = {
+        x: clamp01(cursorPos.x + dx * 1.25),
+        y: clamp01(cursorPos.y + dy * 1.25),
+        visible: true,
+      };
     } else {
-      sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'move', x, y });
+      const { mapped } = mapPointer(e);
+      cursorPos = { x: mapped.x, y: mapped.y, visible: true };
+    }
+
+    const pt = { x: cursorPos.x, y: cursorPos.y };
+    const shouldDraw = pointerMode !== 'laser' && (interactionMode === 'direct' || trackpadDrawLocked);
+
+    if (shouldDraw) {
+      if (localDraftStroke) {
+        localDraftStroke.points.push(pt);
+      }
+      redrawLocalPadCanvas();
+      sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'move', x: pt.x, y: pt.y });
+    } else {
+      redrawLocalPadCanvas();
+      sendRemoteCommand({
+        type: 'SLIDEPILOT_LASER',
+        active: true,
+        visible: true,
+        cursorOnly: pointerMode !== 'laser',
+        color: penColor,
+        x: pt.x,
+        y: pt.y,
+      });
     }
   });
+
   const endPointer = () => {
     if (!active) return;
     active = false;
-    if (pointerMode === 'laser') {
-      sendRemoteCommand({ type: 'SLIDEPILOT_LASER', active: false, visible: false, x: 0.5, y: 0.5 });
-    } else {
+    lastTrackpadPt = null;
+    const slideNum = session?.state?.current || 1;
+    const shouldDraw = pointerMode !== 'laser' && (interactionMode === 'direct' || trackpadDrawLocked);
+
+    if (shouldDraw) {
+      if (localDraftStroke) {
+        const existing = getLocalStrokes(slideNum);
+        localStrokesBySlide.set(slideNum, [...existing, localDraftStroke]);
+        localDraftStroke = null;
+      }
+      redrawLocalPadCanvas();
       sendRemoteCommand({ type: 'SLIDEPILOT_PEN_STROKE', action: 'up' });
+    } else if (pointerMode === 'laser') {
+      cursorPos.visible = false;
+      redrawLocalPadCanvas();
+      sendRemoteCommand({ type: 'SLIDEPILOT_LASER', active: false, visible: false, x: cursorPos.x, y: cursorPos.y });
     }
   };
   pad?.addEventListener('pointerup', endPointer);
@@ -641,5 +958,9 @@ function render() {
   if (session.status !== 'approved') return renderPendingScreen();
   return renderControllerScreen();
 }
+
+window.addEventListener('resize', () => {
+  if (session?.status === 'approved') requestAnimationFrame(redrawLocalPadCanvas);
+});
 
 render();

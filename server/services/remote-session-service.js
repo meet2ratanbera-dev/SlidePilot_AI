@@ -55,6 +55,12 @@ export function validateRemoteCommandPayload(command) {
     if (command.tool && !['freehand', 'highlighter', 'eraser', 'arrow', 'circle', 'underline'].includes(command.tool)) {
       return { ok: false, error: 'Invalid pen tool.' };
     }
+    if (command.width !== undefined) {
+      const w = Number(command.width);
+      if (!Number.isFinite(w) || w < 1 || w > 18) {
+        return { ok: false, error: 'Pen stroke width must be between 1 and 18.' };
+      }
+    }
   }
   if (command.type === 'SLIDEPILOT_PEN_STROKE') {
     if (!['down', 'move', 'up', 'undo', 'clear'].includes(command.action)) {
@@ -224,6 +230,7 @@ export function createRemoteSessionService({
         paused: Boolean(initialState.paused),
         screenMode: ['black', 'white'].includes(initialState.screenMode) ? initialState.screenMode : 'normal',
         totalElapsedSec: Number(initialState.totalElapsedSec) || 0,
+        slideAspectRatio: Number(initialState.slideAspectRatio) > 0 ? Number(initialState.slideAspectRatio) : 16 / 9,
         activeTool: initialState.activeTool || null,
         currentPreview: sanitizePreview(initialState.currentPreview),
         nextPreview: sanitizePreview(initialState.nextPreview),
@@ -465,6 +472,9 @@ export function createRemoteSessionService({
         ? { screenMode: statePatch.screenMode }
         : {}),
       ...(statePatch.totalElapsedSec !== undefined ? { totalElapsedSec: Number(statePatch.totalElapsedSec) || 0 } : {}),
+      ...(statePatch.slideAspectRatio !== undefined && Number(statePatch.slideAspectRatio) > 0
+        ? { slideAspectRatio: Number(statePatch.slideAspectRatio) }
+        : {}),
       ...(statePatch.activeTool !== undefined ? { activeTool: statePatch.activeTool || null } : {}),
       ...(statePatch.currentPreview !== undefined ? { currentPreview: sanitizePreview(statePatch.currentPreview) } : {}),
       ...(statePatch.nextPreview !== undefined ? { nextPreview: sanitizePreview(statePatch.nextPreview) } : {}),
@@ -482,6 +492,7 @@ export function createRemoteSessionService({
           paused: session.state.paused,
           screenMode: session.state.screenMode,
           totalElapsedSec: session.state.totalElapsedSec,
+          slideAspectRatio: session.state.slideAspectRatio,
           activeTool: session.state.activeTool,
         };
 

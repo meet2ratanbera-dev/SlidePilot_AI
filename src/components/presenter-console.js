@@ -2,6 +2,7 @@ import { SPEAKER_NOTE_STYLES, VOICE_LANGUAGES } from '../utils/constants.js';
 import { escapeHtml, formatDuration } from '../utils/helpers.js';
 import { PEN_COLORS, PEN_TOOLS, renderStrokesToCanvas } from '../modules/annotation-renderer.js';
 import { renderSlideThumbnails } from './slide-thumbnails.js';
+import { clientPointToNormalizedSlide, getRenderedSlideContentRect } from '../utils/slide-geometry.js';
 
 export function createPresenterConsoleView(container, callbacks) {
   let overviewOpen = false;
@@ -233,11 +234,8 @@ export function createPresenterConsoleView(container, callbacks) {
     const frame = container.querySelector('#pcPreviewFrame');
     let pointerDown = false;
     const toNorm = event => {
-      const rect = frame.getBoundingClientRect();
-      return {
-        x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-        y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
-      };
+      const contentRect = getRenderedSlideContentRect(frame);
+      return clientPointToNormalizedSlide(event.clientX, event.clientY, contentRect);
     };
 
     frame.addEventListener('pointerdown', event => {
@@ -309,6 +307,9 @@ export function createPresenterConsoleView(container, callbacks) {
         <span style="display:inline-flex;gap:5px;align-items:center;margin-left:6px;">
           ${PEN_COLORS.map(c => `<button class="color-swatch ${lastAnnotation.color === c ? 'active' : ''}" type="button" data-pen-color="${c}" style="background:${c};" aria-label="Color ${c}"></button>`).join('')}
         </span>
+        <span style="display:inline-flex;gap:4px;align-items:center;margin-left:6px;">
+          ${[2, 4, 8].map(w => `<button class="btn btn-sm ${(lastAnnotation.width || 3) === w ? 'btn-primary' : ''}" type="button" data-pen-width="${w}" style="padding:2px 7px;">${w === 2 ? 'Thin' : w === 4 ? 'Med' : 'Thick'}</button>`).join('')}
+        </span>
         <button class="btn btn-sm" type="button" data-pen-undo>Undo</button>
         <button class="btn btn-danger btn-sm" type="button" data-pen-clear>Clear Slide</button>
       `);
@@ -333,6 +334,7 @@ export function createPresenterConsoleView(container, callbacks) {
     subbar.querySelectorAll('[data-laser-size]').forEach(btn => btn.addEventListener('click', () => callbacks.onLaserSize?.(btn.dataset.laserSize)));
     subbar.querySelectorAll('[data-pen-tool]').forEach(btn => btn.addEventListener('click', () => callbacks.onPenTool?.(btn.dataset.penTool)));
     subbar.querySelectorAll('[data-pen-color]').forEach(btn => btn.addEventListener('click', () => callbacks.onPenColor?.(btn.dataset.penColor)));
+    subbar.querySelectorAll('[data-pen-width]').forEach(btn => btn.addEventListener('click', () => callbacks.onPenWidth?.(Number(btn.dataset.penWidth))));
     subbar.querySelector('[data-pen-undo]')?.addEventListener('click', () => callbacks.onPenUndo?.(lastState.current));
     subbar.querySelector('[data-pen-clear]')?.addEventListener('click', () => callbacks.onPenClear?.(lastState.current));
     subbar.querySelector('#pcSpotRadius')?.addEventListener('input', e => callbacks.onSpotlightRadius?.(Number(e.target.value)));
@@ -428,16 +430,42 @@ export function createPresenterConsoleView(container, callbacks) {
       frame?.classList.toggle('interactive-tool', lastLaser.active || lastAnnotation.active || lastSpotlight.active);
 
       const dot = container.querySelector('#pcLaserDot');
+      const contentBox = frame ? getRenderedSlideContentRect(frame) : null;
+      const frameBox = frame ? frame.getBoundingClientRect() : null;
+      const boxLeft = contentBox && frameBox ? contentBox.left - frameBox.left : 0;
+      const boxTop = contentBox && frameBox ? contentBox.top - frameBox.top : 0;
+      const boxWidth = contentBox ? contentBox.width : (frameBox?.width || 1);
+      const boxHeight = contentBox ? contentBox.height : (frameBox?.height || 1);
+
+      const syncOverlayBox = el => {
+        if (!el || !frameBox) return;
+        el.style.left = `${boxLeft}px`;
+        el.style.top = `${boxTop}px`;
+        el.style.width = `${boxWidth}px`;
+        el.style.height = `${boxHeight}px`;
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+      };
+
       if (dot) {
         dot.classList.toggle('hidden', !(lastLaser.active && lastLaser.visible));
-        dot.style.left = `${lastLaser.x * 100}%`;
-        dot.style.top = `${lastLaser.y * 100}%`;
-        dot.style.width = `${lastLaser.pxSize || 16}px`;
-        dot.style.height = `${lastLaser.pxSize || 16}px`;
+        dot.style.left = `${boxLeft + lastLaser.x * boxWidth}px`;
+        dot.style.top = `${boxTop + lastLaser.y * boxHeight}px`;
+        const size = lastLaser.cursorOnly ? 12 : (lastLaser.pxSize || 16);
+        dot.style.width = `${size}px`;
+        dot.style.height = `${size}px`;
+        if (lastLaser.cursorOnly && lastLaser.color) {
+          dot.style.background = lastLaser.color;
+          dot.style.boxShadow = `0 0 0 2px #fff, 0 0 10px ${lastLaser.color}`;
+        } else {
+          dot.style.background = '';
+          dot.style.boxShadow = '';
+        }
       }
 
       const spotOverlay = container.querySelector('#pcSpotlightOverlay');
       if (spotOverlay) {
+        syncOverlayBox(spotOverlay);
         spotOverlay.classList.toggle('hidden', !lastSpotlight.active);
         if (lastSpotlight.active) {
           const pctX = lastSpotlight.x * 100;
@@ -449,6 +477,7 @@ export function createPresenterConsoleView(container, callbacks) {
 
       const canvas = container.querySelector('#pcAnnotationCanvas');
       if (canvas) {
+        syncOverlayBox(canvas);
         renderStrokesToCanvas(canvas, lastAnnotation.strokes || [], lastAnnotation.draftStroke || null);
       }
 

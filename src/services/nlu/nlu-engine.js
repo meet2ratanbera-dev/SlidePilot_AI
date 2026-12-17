@@ -22,14 +22,21 @@ const LOCALIZED_REPLIES = {
     ended: () => 'Presentation ended.',
     started: () => 'Presentation started.',
     laser: () => 'Laser pointer updated.',
-    pen: () => 'Digital pen updated.',
+    pen: (colorName = '') => colorName ? `Pen colour changed to ${colorName}.` : 'Pen activated.',
+    highlighter: (colorName = '') => colorName ? `Highlight colour changed to ${colorName}.` : 'Highlighter activated.',
+    eraser: () => 'Eraser activated.',
+    penWidth: (toolLabel = 'Pen', increased = true) => `${toolLabel} thickness ${increased ? 'increased' : 'decreased'}.`,
     spotlight: () => 'Spotlight mode updated.',
-    clearAnnotations: () => 'Cleared annotations on this slide.',
-    zoomIn: () => 'Zoomed in on the slide.',
-    zoomOut: () => 'Zoomed out.',
-    zoomReset: () => 'Zoom reset to normal view.',
+    clearAnnotations: () => 'Cleared all annotations.',
+    zoomIn: () => 'Zoom increased.',
+    zoomOut: () => 'Zoom decreased.',
+    zoomReset: () => 'Zoom reset.',
     pan: () => 'Adjusted slide pan view.',
     focusImage: () => 'Focused on the visual element on this slide.',
+    micMuted: () => 'Microphone muted.',
+    micUnmuted: () => 'Microphone unmuted.',
+    openSettings: () => 'Opening settings.',
+    showControls: () => 'Showing presentation controls.',
     notes: slide => `Generated updated speaker notes for slide ${slide}.`,
     historyBack: slide => `Returned to slide ${slide}.`,
   },
@@ -110,6 +117,18 @@ function summarizeExecutedAction(action, outcome, languageObj) {
       return en.laser();
     case 'SLIDEPILOT_TOGGLE_PEN':
       return en.pen();
+    case 'SLIDEPILOT_PEN_TOOL':
+      if (action.tool === 'highlighter') return en.highlighter(action.colorName || '');
+      if (action.tool === 'eraser') return en.eraser();
+      return en.pen(action.colorName || '');
+    case 'SLIDEPILOT_PEN_WIDTH':
+      return en.penWidth(action.tool === 'highlighter' ? 'Highlight' : 'Pen', (action.delta || 0) >= 0);
+    case 'SLIDEPILOT_MIC':
+      return action.muted ? en.micMuted() : en.micUnmuted();
+    case 'SLIDEPILOT_OPEN_PAGE':
+      return en.openSettings();
+    case 'SLIDEPILOT_SHOW_CONTROLS':
+      return en.showControls();
     case 'SLIDEPILOT_TOGGLE_SPOTLIGHT':
       return en.spotlight();
     case 'SLIDEPILOT_CLEAR_ANNOTATIONS':
@@ -138,8 +157,19 @@ export function createNluEngine({
   thresholds = DEFAULT_CONFIDENCE_THRESHOLDS,
   requireEndConfirmation = true,
 } = {}) {
+  const executionLogs = [];
+
+  function appendExecutionLog(entry) {
+    executionLogs.unshift({
+      id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      ...entry,
+    });
+    if (executionLogs.length > 60) executionLogs.pop();
+  }
+
   /**
-   * Executes the full 12-stage modular NLU pipeline on any voice or text input.
+   * Executes the full modular NLU pipeline on any voice or text input.
    */
   async function processInput(
     rawInput,
@@ -374,6 +404,20 @@ export function createNluEngine({
     }
 
     const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+    appendExecutionLog({
+      inputType,
+      rawInput,
+      normalizedText: classification.normalizedText || '',
+      intent: classification.intent,
+      confidence: classification.confidence,
+      entities: classification.entities || {},
+      source: classification.source,
+      planStatus: plan.status,
+      isPresenting: Boolean(liveState.isPresenting),
+      currentSlide: conversationManager.getState().currentSlide,
+      ok: plan.status === 'execute' ? executedOutcomes.every(o => o.ok !== false) : null,
+      latencyMs: elapsedMs,
+    });
 
     return {
       input: rawInput,
@@ -393,6 +437,8 @@ export function createNluEngine({
     getConversationState: () => conversationManager.getState(),
     updatePresentationState: info => conversationManager.updatePresentationState(info),
     clearConversation: () => conversationManager.clear(),
+    getExecutionLogs: () => [...executionLogs],
+    clearExecutionLogs: () => { executionLogs.length = 0; },
     conversationManager,
   };
 }

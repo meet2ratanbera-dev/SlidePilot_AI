@@ -2,6 +2,21 @@ import { test, expect } from '@playwright/test';
 
 const BASE_URL = process.env.SLIDEPILOT_URL || 'http://127.0.0.1:5173';
 
+async function signUpLocalAccount(page, { name, email, password }) {
+  await page.click('#enterDashboard');
+  await expect(page.locator('#loginPanel')).toBeVisible();
+  if (await page.locator('#authModeLocal').isVisible()) {
+    await page.click('#authModeLocal');
+  }
+  if (await page.locator('#loginNameField').evaluate(el => el.classList.contains('hidden'))) {
+    await page.click('#loginModeToggle');
+  }
+  await page.fill('#loginName', name);
+  await page.fill('#loginEmail', email);
+  await page.fill('#loginPassword', password);
+  await page.click('#loginSubmit');
+}
+
 test.describe('SlidePilot AI v3.0 Local Mode E2E', () => {
   test('welcome, theme persistence, local auth, 9 views, preferences, rehearsal, and sign out work offline', async ({ page }) => {
     const errors = [];
@@ -23,13 +38,11 @@ test.describe('SlidePilot AI v3.0 Local Mode E2E', () => {
 
     // Dashboard stays locked until local sign-up/login
     await expect(page.locator('#dashboardScreen')).toBeHidden();
-    await page.click('#enterDashboard');
-    await expect(page.locator('#loginPanel')).toBeVisible();
-
-    await page.fill('#loginName', 'Test Presenter');
-    await page.fill('#loginEmail', 'presenter@example.com');
-    await page.fill('#loginPassword', 'password123');
-    await page.click('#loginSubmit');
+    await signUpLocalAccount(page, {
+      name: 'Test Presenter',
+      email: 'presenter@example.com',
+      password: 'password123',
+    });
 
     await expect(page.locator('#dashboardScreen')).toBeVisible();
     await expect(page.locator('#sidebarUserName')).toHaveText('Test Presenter');
@@ -88,11 +101,11 @@ test.describe('SlidePilot AI v3.0 Local Mode E2E', () => {
     page.on('pageerror', err => errors.push(err.message));
 
     await page.goto(BASE_URL);
-    await page.click('#enterDashboard');
-    await page.fill('#loginName', 'NLU Presenter');
-    await page.fill('#loginEmail', 'nlu@example.com');
-    await page.fill('#loginPassword', 'password123');
-    await page.click('#loginSubmit');
+    await signUpLocalAccount(page, {
+      name: 'NLU Presenter',
+      email: 'nlu@example.com',
+      password: 'password123',
+    });
     await expect(page.locator('#dashboardScreen')).toBeVisible();
 
     // Open AI Copilot & toggle NLU Debug inspector
@@ -111,11 +124,23 @@ test.describe('SlidePilot AI v3.0 Local Mode E2E', () => {
     await page.click('#aiChatForm button[type="submit"]');
     await expect(page.locator('#aiMessagesList')).toContainText(/will not execute that action/i);
 
-    // 3. Shared Voice & Text NLU view processes multilingual Hinglish phrase & allows editing transcript
+    // 3. Shared Voice & Text NLU view processes multilingual Hinglish phrase & natural-language commands
     await page.click('.nav-item[data-page="voicePage"]');
     await page.fill('#voiceTextInput', 'Agla slide dikhao');
     await page.click('#voiceTextForm button[type="submit"]');
     await expect(page.locator('#voicePage')).toContainText('Agla slide dikhao');
+
+    await page.fill('#voiceTextInput', 'Zoom in the page');
+    await page.click('#voiceTextForm button[type="submit"]');
+    await expect(page.locator('#voicePage')).toContainText('Zoom in the page');
+
+    await page.fill('#voiceTextInput', 'Mute the microphone');
+    await page.click('#voiceTextForm button[type="submit"]');
+    await expect(page.locator('#voicePage')).toContainText('Mute the microphone');
+
+    await page.fill('#voiceTextInput', 'Open settings');
+    await page.click('#voiceTextForm button[type="submit"]');
+    await expect(page.locator('#settingsPage')).toHaveClass(/active/);
 
     expect(errors).toEqual([]);
   });

@@ -61,6 +61,13 @@ const ASR_TYPO_REPLACEMENTS = [
   [/\b(?:diagrm|daigram|dyagram)\b/gi, 'diagram'],
   [/\b(?:spotlightt|spot light)\b/gi, 'spotlight'],
   [/\b(?:hi|hey|ok)\s+slide\s*pilot\b/gi, 'hey slidepilot'],
+  [/\b(?:colours?|kolors?)\b/gi, 'color'],
+  [/\b(?:high\s*liter|high\s*lighter|hiliter|hilite)\b/gi, 'highlighter'],
+  [/\b(?:high\s+light)\b/gi, 'highlight'],
+  [/\b(?:slide\s+show)\b/gi, 'slideshow'],
+  [/\b(?:thikness|tickness|thikner)\b/gi, 'thickness'],
+  [/\b(?:mick|mike)\b/gi, 'mic'],
+  [/\b(?:presentaton|presentashun|presentashion)\b/gi, 'presentation'],
 ];
 
 const HINGLISH_MARKERS = new Set([

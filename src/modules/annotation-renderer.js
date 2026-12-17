@@ -1,6 +1,26 @@
 export const PEN_TOOLS = ['freehand', 'highlighter', 'arrow', 'circle', 'underline', 'eraser'];
 export const PEN_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#34d399', '#c084fc'];
 
+export const PEN_COLOR_NAMES = {
+  red: '#f43f5e',
+  crimson: '#f43f5e',
+  rose: '#f43f5e',
+  pink: '#f43f5e',
+  blue: '#38bdf8',
+  sky: '#38bdf8',
+  cyan: '#38bdf8',
+  yellow: '#facc15',
+  amber: '#facc15',
+  gold: '#facc15',
+  green: '#34d399',
+  emerald: '#34d399',
+  purple: '#c084fc',
+  violet: '#c084fc',
+  orange: '#fb923c',
+  white: '#f8fafc',
+  black: '#0f172a',
+};
+
 /**
  * Renders normalized strokes onto a <canvas> element of arbitrary dimensions.
  */
@@ -23,7 +43,7 @@ export function renderStrokesToCanvas(canvas, strokes = [], draftStroke = null) 
 
     if (stroke.tool === 'highlighter') {
       ctx.globalAlpha = 0.36;
-      ctx.lineWidth = Math.max(12, (stroke.width || 3) * 4.5 * (w / 960));
+      ctx.lineWidth = Math.max(10, (stroke.width || 3) * 4.8 * (w / 960));
     } else {
       ctx.lineWidth = Math.max(2, (stroke.width || 3) * (w / 960));
     }

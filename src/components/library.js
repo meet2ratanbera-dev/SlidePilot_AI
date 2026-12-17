@@ -9,6 +9,7 @@ export function renderLibraryView(container, {
   activeDeckId = null,
   filterState = { search: '', fileType: 'all', category: 'all', favouritesOnly: false, sortBy: 'lastOpened' },
   loading = false,
+  cloudError = '',
   onFilterChange,
   onFileSelected,
   onPresent,
@@ -47,6 +48,13 @@ export function renderLibraryView(container, {
       </section>
     ` : ''}
 
+    ${cloudError ? `
+      <div class="card" style="margin-bottom:16px;border-color:rgba(244,63,94,0.45);background:rgba(244,63,94,0.08);font-size:13px;">
+        <strong style="color:var(--danger);">Cloud Synchronization Issue:</strong>
+        <span>${escapeHtml(cloudError)}</span>
+      </div>
+    ` : ''}
+
     <section class="card">
       <div class="library-toolbar">
         <input class="input" id="libSearch" type="search" placeholder="Search by name or category…" value="${escapeHtml(filterState.search)}" aria-label="Search presentations" />
@@ -80,7 +88,7 @@ export function renderLibraryView(container, {
             <div class="deck-row ${deck.id === activeDeckId ? 'is-selected' : ''}" style="${deck.id === activeDeckId ? 'border-color:var(--primary);' : ''}">
               <span class="deck-type-badge ${deck.fileType === 'pdf' ? 'pdf' : ''}">${escapeHtml((deck.fileType || 'pptx').toUpperCase())}</span>
               <div class="deck-info" style="cursor:pointer;" data-select-deck="${escapeHtml(deck.id)}">
-                <strong>${escapeHtml(deck.name)} ${deck.storageLocation === 'synced' ? '<span class="badge badge-success" style="font-size:10px;padding:1px 6px;">Synced</span>' : ''}</strong>
+                <strong>${escapeHtml(deck.name)} ${deck.storageLocation === 'synced' ? '<span class="badge badge-success" style="font-size:10px;padding:1px 6px;">Synced</span>' : deck.storageLocation === 'cloud' ? '<span class="badge badge-accent" style="font-size:10px;padding:1px 6px;">Cloud</span>' : ''}</strong>
                 <div class="deck-meta">
                   <span>${escapeHtml(deck.category || 'General')}</span>
                   <span>•</span>

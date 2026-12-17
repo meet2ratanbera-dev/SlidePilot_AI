@@ -313,13 +313,13 @@ test('Cloud/HTTPS CORS allows same-host HTTPS, Vercel origins, and fallback /rem
       'https://slidepilotai-git-main-web-walla.vercel.app'
     );
 
-    // Public/HTTPS /remote serves standalone HTML instead of redirecting to :5173
+    // Public/HTTPS /remote serves remote UI HTML (built dist or standalone fallback) instead of redirecting to :5173
     const remotePage = await rawGet('/remote', {
       'x-forwarded-proto': 'https',
       Host: 'slidepilot-ai.onrender.com',
     });
     assert.equal(remotePage.status, 200);
-    assert.ok(remotePage.body.includes('SlidePilot AI Remote'));
+    assert.ok(remotePage.body.includes('SlidePilot AI') && remotePage.body.includes('Remote'));
 
     // Root / returns 200 JSON (or HTML status page for browsers) instead of 404
     const rootJson = await fetch(`${baseUrl}/`);

@@ -44,6 +44,7 @@ export function createVoiceController({
       wakeGateEnabled: wakeArch.isWakeGateEnabled(),
       hasDedicatedSpotter: wakeArch.hasDedicatedSpotter(),
       lastNlu: lastNluMeta,
+      executionLogs: nluEngine?.getExecutionLogs?.() || [],
       history: [...history],
     });
   }
@@ -451,6 +452,7 @@ export function createVoiceController({
       wakeGateEnabled: wakeArch.isWakeGateEnabled(),
       hasDedicatedSpotter: wakeArch.hasDedicatedSpotter(),
       lastNlu: lastNluMeta,
+      executionLogs: nluEngine?.getExecutionLogs?.() || [],
       history: [...history],
     }),
     getWakeWordArchitecture: () => wakeArch,

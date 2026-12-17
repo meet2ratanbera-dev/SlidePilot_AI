@@ -113,18 +113,131 @@
 }
 
 .remote-touchpad {
-  height: 168px;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 160px;
   border-radius: var(--radius-lg);
-  border: 1px dashed var(--border-strong);
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  background: #070b15;
+  overflow: hidden;
   display: grid;
   place-items: center;
-  text-align: center;
-  padding: 12px;
   color: var(--muted);
   font-size: 12px;
   touch-action: none;
+  overscroll-behavior: contain;
   user-select: none;
+  -webkit-user-select: none;
+}
+
+.remote-pad-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.remote-pad-bg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  pointer-events: none;
+}
+
+.remote-pad-bg img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.remote-pad-bg.is-trackpad {
+  opacity: 0.2;
+}
+
+.remote-stroke-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.remote-cursor-dot {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: rgba(244, 63, 94, 0.55);
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.65), 0 0 14px rgba(244, 63, 94, 0.75);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.remote-cursor-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+}
+
+.remote-pad-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(7, 11, 24, 0.78);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.remote-calib-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(7, 11, 24, 0.84);
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+}
+
+.remote-calib-target {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.25);
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.2);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.remote-calib-target::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  transform: translate(-50%, -50%);
 }
 
 .remote-notes-box {
@@ -162,6 +275,6 @@
     min-height: 54px;
   }
   .remote-touchpad {
-    height: 130px;
+    min-height: 130px;
   }
 }

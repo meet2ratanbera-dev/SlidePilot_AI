@@ -9,12 +9,17 @@ const LIVE_PROJECTOR_ONLY_TYPES = new Set([
   'SLIDEPILOT_SCREEN_MODE',
   'SLIDEPILOT_TOGGLE_LASER',
   'SLIDEPILOT_TOGGLE_PEN',
+  'SLIDEPILOT_PEN_TOOL',
+  'SLIDEPILOT_PEN_WIDTH',
   'SLIDEPILOT_TOGGLE_SPOTLIGHT',
   'SLIDEPILOT_CLEAR_ANNOTATIONS',
+  'SLIDEPILOT_FOCUS_IMAGE',
+]);
+
+const DECK_REQUIRED_VIEW_TYPES = new Set([
   'SLIDEPILOT_ZOOM',
   'SLIDEPILOT_ZOOM_RESET',
   'SLIDEPILOT_PAN',
-  'SLIDEPILOT_FOCUS_IMAGE',
 ]);
 
 function dedupeAndResolveConflicts(actions) {
@@ -186,6 +191,15 @@ export function buildActionPlan(
         };
       }
       projectedSlide = Math.max(1, Math.min(totalSlides, next));
+    }
+
+    if (DECK_REQUIRED_VIEW_TYPES.has(act.type) && !isPresenting && !hasDeck) {
+      return {
+        status: 'invalid',
+        intent: classification.intent,
+        actions: [],
+        reason: 'Please upload or select a presentation first to zoom or pan.',
+      };
     }
 
     if (LIVE_PROJECTOR_ONLY_TYPES.has(act.type) && !isPresenting) {

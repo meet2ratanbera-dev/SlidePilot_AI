@@ -18,6 +18,13 @@ test.describe('SlidePilot AI Smartphone Remote End-to-End', () => {
       // 1. Laptop signs up locally and opens a presentation session via Presenter Console
       await laptop.goto(BASE_URL);
       await laptop.click('#enterDashboard');
+      await expect(laptop.locator('#loginPanel')).toBeVisible();
+      if (await laptop.locator('#authModeLocal').isVisible()) {
+        await laptop.click('#authModeLocal');
+      }
+      if (await laptop.locator('#loginNameField').evaluate(el => el.classList.contains('hidden'))) {
+        await laptop.click('#loginModeToggle');
+      }
       await laptop.fill('#loginName', 'Remote Host');
       await laptop.fill('#loginEmail', 'remotehost@example.com');
       await laptop.fill('#loginPassword', 'password123');
@@ -107,7 +114,33 @@ test.describe('SlidePilot AI Smartphone Remote End-to-End', () => {
       await expect(phone.getByText('Slide 2 / 5')).toBeVisible({ timeout: 10_000 });
       await expect(phone.getByText('Explain WebSocket handshake on slide 2.')).toBeVisible();
 
-      // 6. Smartphone toggles Black Screen -> Laptop receives SLIDEPILOT_SCREEN_MODE
+      // 6. Smartphone toggles Pen, Color, Thickness, Highlighter, draws on touchpad, and toggles Black Screen
+      await phone.click('[data-pad-mode="freehand"]');
+      await expect(phone.locator('#remWidthSlider')).toBeVisible();
+      await phone.click('[data-rem-width="8"]');
+      await phone.click('[data-rem-color="#38bdf8"]');
+
+      await phone.locator('#remTouchpad').scrollIntoViewIfNeeded();
+      const padBox = await phone.locator('#remTouchpad').boundingBox();
+      await phone.mouse.move(padBox.x + padBox.width * 0.2, padBox.y + padBox.height * 0.5);
+      await phone.mouse.down();
+      await phone.mouse.move(padBox.x + padBox.width * 0.75, padBox.y + padBox.height * 0.5, { steps: 5 });
+      await phone.mouse.up();
+
+      await expect.poll(async () => {
+        return laptop.evaluate(() => window.__remoteCommands.map(c => c.type));
+      }).toContain('SLIDEPILOT_PEN_STROKE');
+
+      await phone.click('[data-pad-mode="highlighter"]');
+      await phone.click('#remPenUndo');
+      await phone.click('#remPenClear');
+
+      // Test landscape viewport & calibration overlay open/cancel
+      await phone.setViewportSize({ width: 844, height: 390 });
+      await phone.click('#remCalibrateBtn');
+      await expect(phone.locator('#remCalibOverlay')).toBeVisible();
+      await phone.click('#remCalibCancelBtn');
+
       await phone.click('#remBlackBtn');
       await expect.poll(async () => {
         return laptop.evaluate(() => window.__remoteCommands.map(c => c.type));
