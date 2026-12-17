@@ -1,13 +1,16 @@
 <div align="center">
-  <img src="slidepilotai-logo.svg" alt="SlidePilot AI Logo" width="84" height="84" />
+  <img src="slidepilotai-logo.svg" alt="SlidePilot AI Logo" width="92" height="92" />
   <h1>SlidePilot AI v3.0</h1>
   <p>
-    <strong>Local-first, free-first AI Presentation Workstation, Dual-Window Presenter Console, Wireless Smartphone Remote &amp; Multilingual Voice Copilot</strong>
+    <strong>Local-First, Free-First AI Presentation Workstation, Dual-Window Presenter Console, Wireless Smartphone Remote &amp; Multilingual Voice Copilot</strong>
   </p>
 
   <p>
     <a href="https://slidepilotai-git-main-web-walla.vercel.app/" target="_blank" rel="noopener noreferrer">
-      <img src="https://img.shields.io/badge/Live%20Demo-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo on Vercel" />
+      <img src="https://img.shields.io/badge/Live%20App-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live App on Vercel" />
+    </a>
+    <a href="https://slidepilot-ai.onrender.com/" target="_blank" rel="noopener noreferrer">
+      <img src="https://img.shields.io/badge/Remote%20%26%20AI%20Relay-Render-46E3B7?style=for-the-badge&logo=render&logoColor=070B18" alt="Backend Relay on Render" />
     </a>
     <img src="https://img.shields.io/badge/Version-3.0.0-7C83FF?style=for-the-badge" alt="Version 3.0.0" />
     <img src="https://img.shields.io/badge/Node.js-22%2B-22C55E?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js 22+" />
@@ -16,32 +19,35 @@
   </p>
 
   <p>
-    <a href="https://slidepilotai-git-main-web-walla.vercel.app/"><strong>🚀 Open Live App</strong></a> ·
-    <a href="#live-deployment-vercel">Vercel Deployment</a> ·
+    <a href="https://slidepilotai-git-main-web-walla.vercel.app/"><strong>🚀 Launch Web App</strong></a> ·
+    <a href="https://slidepilot-ai.onrender.com/remote"><strong>📱 Smartphone Remote</strong></a> ·
     <a href="#quick-start-local-development">Quick Start</a> ·
-    <a href="#smartphone-remote-control">Smartphone Remote</a> ·
+    <a href="#cloud-deployment-vercel--render">Vercel + Render Deploy</a> ·
+    <a href="#smartphone-remote-control">Remote Control</a> ·
     <a href="#documentation-index">Docs</a>
   </p>
 </div>
 
 ---
 
-**SlidePilot AI v3.0** turns `.pptx` and `.pdf` slide decks into a complete presenter workstation—combining a **dual-window Presenter Console & Projector**, a **wireless Smartphone Remote Controller** (no app install required), a **free-first AI Presentation Copilot**, **Presentation Rehearsal Mode**, **hybrid multilingual voice & text NLU**, **live annotation tools**, and **presentation analytics**.
+**SlidePilot AI v3.0** transforms `.pptx` and `.pdf` slide decks into a complete, presenter-grade delivery workstation—combining a **dual-window Presenter Console & Projector**, a **zero-install Smartphone Remote Controller** (supporting both **Local Wi-Fi** and **HTTPS Internet Mode**), a **free-first AI Presentation Copilot**, **Presentation Rehearsal Mode**, **hybrid multilingual voice & text NLU**, **live on-slide annotations**, and **session analytics**.
 
-Engineered around a **local-first philosophy**, core presentation features work **100% offline** in your browser with zero paid subscriptions or mandatory cloud keys, while **Supabase Cloud Mode** and **free-tier AI providers** (Ollama, Gemini, Groq, OpenRouter `:free`) plug in seamlessly as optional upgrades.
+Built around a **local-first philosophy**, core presentation, storage, rehearsal, and offline NLU features run **100% locally in your browser** with zero mandatory cloud keys or paid subscriptions, while **Supabase Cloud Sync**, **free-tier AI providers** (Ollama, Gemini, Groq, OpenRouter `:free`), and a **Node.js WebSocket relay** plug in seamlessly.
 
 ---
 
 ## Table of Contents
 
-- [Live Deployment (Vercel)](#live-deployment-vercel)
+- [Live Deployments](#live-deployments)
+- [At a Glance](#at-a-glance)
+- [System Architecture](#system-architecture)
 - [Key Capabilities](#key-capabilities)
-- [Technology Stack](#technology-stack)
 - [Quick Start (Local Development)](#quick-start-local-development)
+- [Cloud Deployment (Vercel + Render)](#cloud-deployment-vercel--render)
 - [Modes: Local Mode vs. Supabase Cloud](#modes-local-mode-vs-supabase-cloud)
 - [Free-First AI Provider Pipeline](#free-first-ai-provider-pipeline)
 - [Smartphone Remote Control](#smartphone-remote-control)
-- [Architecture & Project Layout](#architecture--project-layout)
+- [Project Layout](#project-layout)
 - [Security Highlights](#security-highlights)
 - [Environment Configuration](#environment-configuration)
 - [Available Scripts & Testing](#available-scripts--testing)
@@ -50,82 +56,97 @@ Engineered around a **local-first philosophy**, core presentation features work 
 
 ---
 
-## Live Deployment (Vercel)
+## Live Deployments
 
-> **Live URL:** [https://slidepilotai-git-main-web-walla.vercel.app/](https://slidepilotai-git-main-web-walla.vercel.app/)
+| Service | Purpose | URL |
+|---|---|---|
+| **Frontend Web App (Vercel)** | Presenter Dashboard, Slide Library, Projector Window, Rehearsal & Remote UI | [slidepilotai-git-main-web-walla.vercel.app](https://slidepilotai-git-main-web-walla.vercel.app/) |
+| **API & WebSocket Relay (Render)** | Internet Mode Smartphone Remote (`/ws/remote`, `/remote`) & Server AI Proxy (`/api/ai/*`) | [slidepilot-ai.onrender.com](https://slidepilot-ai.onrender.com/) |
+| **Backend Health Check** | Live service status, auth mode, and active AI provider priority | [slidepilot-ai.onrender.com/api/health](https://slidepilot-ai.onrender.com/api/health) |
+| **Standalone Mobile Remote** | Direct smartphone pairing page served by the Render backend | [slidepilot-ai.onrender.com/remote](https://slidepilot-ai.onrender.com/remote) |
 
-### What Works Out of the Box on Static Vercel Hosting
-Because SlidePilot AI is local-first, deploying the Vite build (`dist/`) to Vercel gives you an instant browser workstation with:
-- **Client-Side Slide Rendering:** Upload and present `.pptx` (`@web-ppt/core`) and `.pdf` (`pdfjs-dist` + Web Worker) decks directly in the browser.
-- **Dual-Window Presenter Console & Projector:** Synchronized presenter view (`index.html`) and projector window (`present.html`) with speaker notes, timers, bookmarks, laser pointer, pen, highlighter, spotlight, zoom/pan, and blank-screen overlays.
-- **Local Accounts & Storage:** Browser PBKDF2-SHA256 authentication and per-account IndexedDB (`v4`) storage + JSON backup export/import.
-- **Presentation Rehearsal Mode & Analytics:** Slide-by-slide practice timer, live `SpeechRecognition` transcript capture, key-concept coverage analysis, and CSV/JSON analytics export.
-- **Offline NLU & Local Extractive AI Fallback:** Multilingual voice/text commands (`en-IN`, `en-US`, `hi`, `bn`, Hinglish, Bengali-English) and local BM25 slide retrieval (`src/modules/local-ai-fallback.js`).
-- **Optional Supabase Cloud Mode:** Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Vercel Environment Variables to sync decks, notes, chats, preferences, and analytics across devices.
+> **Vercel Preview Tip:** If a `*-git-main-*.vercel.app` link prompts external visitors to sign in to Vercel, disable **Vercel Deployment Protection** for preview branches in your Vercel Project Settings or share your primary production `.vercel.app` / custom domain.
 
-### Enabling Live Server AI & Smartphone Remote with Vercel
-Static Vercel hosting serves the frontend assets (`index.html`, `present.html`, `remote.html`). Features that require a persistent server or private API keys—specifically **server-proxied LLMs** (`/api/ai/*`) and the **WebSocket Smartphone Remote relay** (`/ws/remote`)—run on the included Node.js server (`server/index.js`):
-1. Run `npm run dev` locally for full-stack AI + Local Wi-Fi Smartphone Remote, **or**
-2. Deploy `server/index.js` on a Node/WebSocket-capable host (e.g., Render, Fly.io, Railway) and connect via **Internet Mode (`https://...`)** in the **Connect Smartphone** dialog.
+---
 
-### Vercel Build Configuration
-| Setting | Value |
+## At a Glance
+
+| Pillar | What You Get |
 |---|---|
-| **Framework Preset** | Vite |
-| **Build Command** | `npm run build` |
-| **Output Directory** | `dist` |
-| **Node.js Version** | `22.x` |
-| **Optional Env Vars** | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SUPABASE_STORAGE_BUCKET` |
+| **Dual-Screen Presenting** | Separate **Presenter Console** (`index.html`) and **Projector Display** (`present.html`) with Window Management API support and origin-verified `postMessage` sync |
+| **Wireless Phone Remote** | Control slides, laser pointer, pen, highlighter, spotlight, and blank screens from any mobile browser (`remote.html`) over **Local Wi-Fi** or **Internet Mode (HTTPS/WSS)** |
+| **Free-First AI Copilot** | Automatic fallback across **Ollama → Gemini → Groq → OpenRouter (`:free` only) → Local BM25 Extractive Fallback**, with SSE streaming and 7 speaker-note styles |
+| **Multilingual Voice & NLU** | Shared hybrid NLU pipeline across **English (`en-IN`, `en-US`)**, **Hindi (`hi`)**, **Bengali (`bn`)**, **Hinglish**, and **Bengali-English** |
+| **Rehearsal & Analytics** | Practice timer, live `SpeechRecognition` transcript capture, concept coverage checks, and CSV/JSON analytics exports |
+| **Zero-Lock-In Privacy** | Local PBKDF2-SHA256 accounts + per-user IndexedDB (`v4`) + JSON backup export/import, with optional Supabase Cloud sync |
 
-> **Note on Vercel Preview URLs:** `*-git-main-*.vercel.app` branch URLs may prompt external visitors to sign in if **Vercel Deployment Protection** is enabled on your Vercel project. To allow public access without a Vercel login, disable Deployment Protection for previews or share your primary production `.vercel.app` / custom domain.
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+  subgraph Laptop["Laptop Browser"]
+    UI["Presenter Console<br/>(index.html)"] <-->|"origin-verified<br/>postMessage"| Proj["Projector Window<br/>(present.html)"]
+    UI -->|"Local Mode"| IDB[("IndexedDB v4 +<br/>localStorage")]
+  end
+
+  subgraph Cloud["Optional Cloud & Hosting"]
+    Vercel["Vercel Static Host<br/>(dist/ + vercel.json rewrites)"]
+    Supa[("Supabase Cloud<br/>Auth · Postgres RLS · Storage")]
+  end
+
+  subgraph Backend["Node.js Server (server/index.js)"]
+    API["HTTP API<br/>/api/ai/* · /api/remote/* · /api/health"]
+    WS["RFC 6455 WebSocket Relay<br/>/ws/remote"]
+    FB["Fallback /remote UI<br/>(when dist/ absent)"]
+  end
+
+  subgraph AI["Free-First AI Chain"]
+    O["Ollama (Local)"] --> G["Gemini (Free Tier)"] --> Q["Groq"] --> R["OpenRouter (:free)"] --> L["Local BM25 Fallback"]
+  end
+
+  Phone["Smartphone Browser<br/>(/remote)"] <-->|"WSS / WS +<br/>HTTP Fallback"| WS
+  UI <-->|"HTTPS / LAN +<br/>WSS / WS"| WS
+  UI -->|"SSE / JSON"| API
+  API --> AI
+  UI <-.->|"Optional Cloud Sync"| Supa
+  Vercel -.->|"Serves Frontend"| UI
+```
 
 ---
 
 ## Key Capabilities
 
 ### 1. Dual-Window Presenter Console & Projector (`index.html` + `present.html`)
-- **Synchronized Dual Windows:** Automatic secondary-monitor placement via the Window Management API with a `window.location.origin`-verified `postMessage` bridge and clean close handling.
-- **Private Presenter View:** Current and next slide previews, private speaker notes, slide bookmarks (`B` key & chips), live presentation timer, slide timer, progress bar, and searchable thumbnail grid.
-- **Interactive On-Slide Tools:** Smooth **Laser Pointer**, **Digital Pen**, **Highlighter**, **Eraser**, **Spotlight**, **Zoom & Pan**, and instant **Black Screen / White Screen / Pause** overlays—synced live to the projector without exposing speaker notes or AI chat.
+- **Synchronized Dual Windows:** Automatic secondary-monitor placement via the Window Management API with an origin-checked `postMessage` bridge and clean window-close recovery.
+- **Private Presenter View:** Current and next slide previews, private speaker notes, slide bookmarks (`B` key & chips), presentation/slide timers, target time warnings, progress bar, and searchable thumbnail overview (`G`).
+- **Non-Destructive Slide Tools:** Smooth **Laser Pointer** (`L`), **Digital Pen & Highlighter & Eraser** (`D`), **Spotlight** (`S`), **Zoom & Pan** (`+` / `-` / `0`), and **Black / White / Pause** (`P`) overlays.
 
 ### 2. Wireless Smartphone Remote Control (`remote.html`)
-- **Zero App Install:** Runs directly in Android Chrome, iPhone Safari, iPadOS, and desktop browsers.
-- **Secure Pairing & Multi-Device Management:** Cryptographically random single-use **6-digit pairing codes** (5-minute TTL), scannable **QR code** SVG, presenter **Approve / Reject** workflow, per-device disconnect, and instant token revocation.
-- **Real-Time Bidirectional Sync:** Powered by a pure-Node RFC 6455 **WebSocket relay** (`/ws/remote`) with automatic HTTP polling fallback, heartbeats, reconnection, and command deduplication.
-- **Full Mobile Console:** Large one-handed controls (**First**, **Prev**, **Next**, **Last**, **Jump to Slide**), swipe left/right navigation, live current/next slide previews, private speaker notes, timer, Screen Wake Lock, haptic feedback, and a touchpad for live **Laser**, **Pen**, **Highlighter**, **Eraser**, **Spotlight**, **Black/White Screen**, and **Pause/Resume**.
+- **Zero App Install:** Works in Android Chrome, iPhone Safari, iPadOS, and desktop browsers.
+- **Two Connection Modes:**
+  - **Local Wi-Fi Mode (Default on localhost):** Instant pairing over your private LAN (`http://<laptop-ip>:5173/remote`)—works 100% offline. Includes adapter IP selection when multiple LAN interfaces exist.
+  - **Internet Mode (HTTPS/WSS):** Cross-network remote control via `server/index.js` hosted on Render/Railway/Fly.io, with automatic cold-start wake retries (`◌ Waking Backend…`) and Vercel CDN routing (`/remote?backend=...`).
+- **Optimized Real-Time Sync:** Sends slide previews on slide changes and lightweight timer ticks (~150 bytes/sec) in-place without DOM thrashing or WebSocket frame overflows, with automatic HTTP fallback polling (`1.8s`).
+- **Secure Multi-Device Pairing:** Cryptographic single-use **6-digit pairing codes** (5-minute TTL), scannable **QR code**, explicit presenter **Approve / Reject** workflow, per-device disconnect, and instant token revocation.
 
 ### 3. Free-First AI Copilot & Speaker Notes Generator
-- **11 Copilot Actions:** *Ask AI*, *Explain Slide*, *Summarize Slide*, *Explain Diagram* (uses vision only on multimodal models—never claims diagram vision when only text was extracted), *Generate Key Points*, *Presentation Summary*, *Find Information*, *Simple English*, *Generate Questions*, *Generate Answers*, and *Related Topics*.
-- **Context-Aware Retrieval:** Uses lightweight BM25 slide retrieval plus current/surrounding slide context and speaker notes instead of overflowing model context windows.
-- **Streaming Chat UI:** Server-Sent Events (SSE) streaming, copy/regenerate actions, per-deck chat history, model/provider visibility, and clear fallback disclosures.
-- **Speaker Notes Generator:** Generates 7 styles (*short*, *detailed*, *simple*, *technical*, *examples*, *questions*, *transitions*) with manual editing, saving, read-aloud TTS, and `.txt` export.
+- **11 Copilot Actions:** *Ask AI*, *Explain Slide*, *Summarize Slide*, *Explain Diagram* (uses vision only on multimodal models—never hallucinates visual reading on text-only fallbacks), *Generate Key Points*, *Presentation Summary*, *Find Information*, *Simple English*, *Generate Questions*, *Generate Answers*, and *Related Topics*.
+- **Context-Aware Retrieval:** Uses lightweight BM25 slide retrieval plus current/surrounding slide context and speaker notes instead of overflowing context windows.
+- **Streaming Chat & Notes:** SSE token streaming, copy/regenerate actions, per-deck chat history, model/provider visibility, and 7 speaker-note styles (*short*, *detailed*, *simple*, *technical*, *examples*, *questions*, *transitions*) with TTS read-aloud and `.txt` export.
 
-### 4. Presentation Rehearsal Mode
-- **Practice Before Going Live:** Step slide-by-slide with a live speaking timer, browser `SpeechRecognition` transcription (plus manual transcript editing), extracted slide concept coverage checks, and missing key-point detection.
-- **Honest Offline Metrics:** Tracks genuine practice durations, slides practised, average time per slide, covered vs. missing concepts, and optional AI coaching—without fabricated pronunciation, confidence, or emotion scores.
+### 4. Presentation Rehearsal Mode & Analytics
+- **Slide-by-Slide Practice:** Live speaking timer, browser `SpeechRecognition` transcription (plus manual editing), extracted concept coverage checks, and missing key-point detection.
+- **Honest Offline Metrics:** Tracks genuine slide durations, slides practised, covered vs. missing concepts, voice command success/failure rates, and optional AI coaching—with **CSV** and **JSON** exports.
 
 ### 5. Hybrid Multilingual Voice & Text NLU
 - Shared hybrid pipeline (`src/services/nlu/nlu-engine.js`) pairing fast local NLU (`src/modules/command-nlp.js`, `src/services/nlu/intent-classifier.js`) with optional AI intent classification (`/api/ai/intent`).
-- Supports **English (India)** (`en-IN`), **English (US)** (`en-US`), **Hindi** (`hi`), **Bengali** (`bn`), **Hinglish**, and **Bengali-English** across navigation, semantic slide search, zoom/pan, pause/resume/end, AI explanations, speaker notes generation, laser/pen/spotlight/clear tools, spoken confirmations (`SpeechSynthesis`), push-to-talk, and wake-word gating.
+- Supports **English (India)** (`en-IN`), **English (US)** (`en-US`), **Hindi** (`hi`), **Bengali** (`bn`), **Hinglish**, and **Bengali-English**, with conversation memory, reference resolution, spoken TTS confirmations, push-to-talk, and wake-word gating.
 
-### 6. Centralized Preferences, Performance & Analytics
-- **Centralized Preferences (`src/services/preferences-service.js`):** Manages dark/light/system theme, voice language & TTS rate, AI defaults, presentation controls, and `.reduced-motion` accessibility—with legacy `localStorage` key migration and timestamp-guarded Supabase sync.
-- **Lazy-Loaded Performance:** Dynamic imports split `pdfjs-dist`, `@web-ppt/core`, annotation tools, AI Copilot, rehearsal mode, and dashboard views so Vite builds cleanly with zero `>500 kB` chunk warnings (see [PERFORMANCE.md](PERFORMANCE.md)).
-- **Presentation Analytics:** Tracks live and rehearsal session metrics, average slide durations, most visited slides, and voice command success/failure rates, with **CSV** and **JSON** report export.
-
----
-
-## Technology Stack
-
-| Layer | Technologies |
-|---|---|
-| **Frontend** | Vanilla ES Modules, HTML5, CSS3, Vite 8, `lucide` icons, `qrcode` |
-| **Slide Rendering** | `@web-ppt/core` (`.pptx`), `pdfjs-dist` (`.pdf` + Web Worker, lazy-loaded) |
-| **Backend API & Relay** | Node.js built-in `node:http`, `node:crypto`, `node:os`, pure-Node RFC 6455 WebSocket server (`/ws/remote`) |
-| **Local Storage & Auth** | IndexedDB (`v4` per-user isolation), `localStorage` PBKDF2-SHA256 local accounts, JSON backup/restore |
-| **Optional Cloud** | Supabase Free Tier (Auth, PostgreSQL + RLS, Storage bucket `presentations`) |
-| **AI Providers (Free-First)** | Ollama (local), Google Gemini (free tier), Groq (free tier), OpenRouter (`:free` models only), Local BM25 fallback |
-| **Testing** | Node.js built-in test runner (`node --test`) + Playwright E2E (`@playwright/test`) |
+### 6. Centralized Preferences & Performance
+- **Preferences (`src/services/preferences-service.js`):** Dark/light/system theme, voice language & TTS rate, AI defaults, pointer/spotlight controls, and `.reduced-motion` accessibility with timestamp-guarded Supabase sync.
+- **Code-Split Bundles:** Dynamic imports keep `pdfjs-dist`, `@web-ppt/core`, annotation tools, AI Copilot, rehearsal mode, and dashboard views lean.
 
 ---
 
@@ -133,9 +154,9 @@ Static Vercel hosting serves the frontend assets (`index.html`, `present.html`, 
 
 ### Prerequisites
 - **Node.js 22+** and **npm**
-- *(Optional)* **Ollama** installed locally for offline LLM inference with zero cloud keys
+- *(Optional)* **Ollama** installed locally for 100% offline LLM inference
 
-### 1. Clone & Install Dependencies
+### 1. Clone & Install
 ```bash
 git clone <your-repo-url>
 cd SlidePilot_AI-main
@@ -146,21 +167,72 @@ npm install
 ```bash
 cp .env.example .env
 ```
-You can leave all API keys and Supabase variables blank in `.env` and still run Presenter View, `.pptx`/`.pdf` rendering, Rehearsal Mode, Local Voice Commands, Analytics, Local Extractive AI fallback, and Local Wi-Fi Smartphone Remote Control.
+You can leave all API keys and Supabase keys blank in `.env` and still run Presenter View, `.pptx`/`.pdf` rendering, Rehearsal Mode, Local Voice Commands, Analytics, Local Extractive AI fallback, and Local Wi-Fi Smartphone Remote Control.
 
-### 3. Start Full-Stack Development Server (Backend `:8787` + Vite `:5173`)
+### 3. Start Full-Stack Development Server
 ```bash
 npm run dev
 ```
+This launches:
+- **Node API & WebSocket Server:** `http://0.0.0.0:8787`
+- **Vite Frontend Dev Server:** `http://127.0.0.1:5173` (LAN-enabled on `:5173`)
+
 Open **`http://127.0.0.1:5173`** in Chrome or Edge.
 
-### 4. Production Build & Preview
+### 4. Production Build & Local Preview
 ```bash
 npm run build
 npm run preview
 ```
 
-> For step-by-step setup of Ollama, Gemini, Groq, OpenRouter, and Supabase Free Tier, see [FREE_SETUP_GUIDE.md](FREE_SETUP_GUIDE.md).
+> For Ollama, Gemini, Groq, OpenRouter, and Supabase setup walkthroughs, see [FREE_SETUP_GUIDE.md](FREE_SETUP_GUIDE.md).
+
+---
+
+## Cloud Deployment (Vercel + Render)
+
+SlidePilot AI splits cleanly into a **static frontend on Vercel** and an **API + WebSocket relay on Render**:
+
+### Part A — Deploy Frontend on Vercel
+| Setting | Value |
+|---|---|
+| **Framework Preset** | `Vite` |
+| **Build Command** | `npm run build` |
+| **Output Directory** | `dist` |
+| **Node.js Version** | `22.x` |
+| **Routing** | Handled automatically by [vercel.json](vercel.json) (`/remote` → `/remote.html`, `/present` → `/present.html`) |
+
+**Optional Vercel Environment Variables:**
+- `VITE_REMOTE_PUBLIC_URL` — Your Render backend URL (e.g., `https://slidepilot-ai.onrender.com`)
+- `VITE_SUPABASE_URL` & `VITE_SUPABASE_ANON_KEY` — Enable Supabase Cloud Mode
+- `VITE_SUPABASE_STORAGE_BUCKET` — Defaults to `presentations`
+
+### Part B — Deploy Backend Relay on Render
+1. Push your latest repository changes to GitHub.
+2. In **Render Dashboard**, click **New + → Web Service** and connect your GitHub repository.
+3. Configure the service:
+   | Setting | Value |
+   |---|---|
+   | **Runtime** | `Node` |
+   | **Build Command** | `npm install --include=dev && npm run build` |
+   | **Start Command** | `npm start` |
+   | **Instance Type** | `Free` |
+4. Add **Environment Variables** on Render:
+   | Key | Value | Purpose |
+   |---|---|---|
+   | `NODE_ENV` | `production` | Production runtime |
+   | `REQUIRE_API_AUTH` | `false` | Allows Vercel Local Mode & localhost Internet Mode remote pairing |
+   | `REMOTE_LAN_ENABLED` | `true` | Enables remote endpoints |
+   | `AI_PROVIDER` | `gemini` *(or `groq` / `openrouter`)* | Primary cloud AI provider |
+   | `AI_PROVIDER_PRIORITY` | `gemini,groq,openrouter` | Fallback chain |
+   | `GEMINI_API_KEY` / `GEMINI_MODEL` | *(your key)* / `gemini-2.5-flash` | Free-tier Gemini API |
+   | `SUPABASE_URL` & `SUPABASE_ANON_KEY` | *(optional)* | Verifies Cloud Mode JWTs on `/api/ai/*` |
+5. After deploy, verify:
+   - `https://<your-service>.onrender.com/` → **Backend Online** page (`200 OK`)
+   - `https://<your-service>.onrender.com/api/health` → `{ "ok": true, ... }`
+   - `https://<your-service>.onrender.com/remote` → Smartphone Remote UI
+
+> Render's `PORT` environment variable is automatically respected by [server/config.js](server/config.js).
 
 ---
 
@@ -175,13 +247,13 @@ npm run preview
 | **Offline Operation** | 100% offline | Falls back cleanly / switches back to Local Mode anytime |
 
 - Existing presentation files are never deleted when switching modes or importing backups.
-- Supabase schema, triggers, Storage bucket, and RLS policies live in [server/schema/supabase-schema.sql](server/schema/supabase-schema.sql).
+- Database schema, triggers, Storage bucket, and RLS policies live in [server/schema/supabase-schema.sql](server/schema/supabase-schema.sql).
 
 ---
 
 ## Free-First AI Provider Pipeline
 
-All AI requests route through the Node backend (`server/index.js`) so API keys never appear in frontend bundles. Provider fallback runs strictly across configured free/open-source tiers:
+All AI requests route through `server/index.js` so provider API keys never ship in frontend bundles:
 
 ```text
 Ollama (Local Open-Source)
@@ -196,46 +268,50 @@ Local Rule-Based & BM25 Extractive Fallback (100% Offline)
 ```
 
 - Customize provider order via `AI_PROVIDER_PRIORITY` in `.env` or **Settings → AI Preferences**.
-- **No silent upgrade to paid models:** `OpenRouterProvider` validates model IDs and rejects non-`:free` models automatically.
+- **No silent paid-model fallback:** `OpenRouterProvider` validates model IDs and rejects non-`:free` models automatically.
 
 ---
 
 ## Smartphone Remote Control
 
-1. Start the full-stack server (`npm run dev`) and open the **Presenter Console** (`Present ▶`).
-2. Click **Connect Smartphone** in the top toolbar (`#pcRemoteBtn`).
-3. Keep your phone on the **same private Wi-Fi network** as your laptop, scan the **QR code** (or open `http://<laptop-ip>:5173/remote`), enter the **6-digit pairing code**, and click **Approve** on the laptop.
-4. Control slides, laser pointer, digital pen, highlighter, eraser, spotlight, black/white screen, and pause state in real time while reading private speaker notes and slide previews on your phone.
+1. Start a presentation (`Present ▶`) and click **📱 Connect Smartphone** in the Presenter Console.
+2. Choose your connection mode:
+   - **Local Wi-Fi Mode:** Ensure your laptop and phone share the same **private Wi-Fi** (not Guest/AP-isolated Wi-Fi). Scan the QR code (or open `http://<laptop-ip>:5173/remote`).
+   - **Internet Mode (HTTPS):** Works across different networks (e.g., laptop on Wi-Fi + phone on cellular data, or when presenting from **Vercel**). Enter your Render `https://...` backend URL and scan the generated QR code.
+3. Enter the **6-digit single-use pairing code** on your phone and click **Approve** in the laptop modal.
+4. Control slides, swipe to navigate, read private speaker notes, and use the live **Laser / Pen / Highlighter / Eraser / Black & White Screen / Pause** controls in real time.
 
-> **Security Note:** Local Wi-Fi Mode uses HTTP/WS on your local LAN—use trusted private Wi-Fi networks only. For cross-network control over the internet, deploy `server/index.js` behind an HTTPS/WSS reverse proxy and configure **Internet Mode** (`https://...`) as detailed in [REMOTE_CONTROL_GUIDE.md](REMOTE_CONTROL_GUIDE.md).
+Full details and firewall tips: [REMOTE_CONTROL_GUIDE.md](REMOTE_CONTROL_GUIDE.md).
 
 ---
 
-## Architecture & Project Layout
+## Project Layout
 
 ```text
 ├── index.html                              # Main dashboard & Presenter Console entry
 ├── present.html                            # Dual-window Projector display entry
 ├── remote.html                             # Responsive Smartphone Remote Controller entry
 ├── slidepilotai-logo.svg                   # Application logo & favicon
-├── vite.config.js                          # Multi-entry Vite config, /api & /ws proxies
+├── vercel.json                             # Vercel clean-URL rewrites (/remote, /present)
+├── vite.config.js                          # Multi-entry Vite config, /api & /ws proxies, preview rewrites
 ├── playwright.config.mjs                   # Playwright desktop & mobile E2E config
 ├── scripts/dev.mjs                         # Launches Node API/WS server + Vite dev server concurrently
 ├── server/
-│   ├── index.js                            # Native node:http API server (port 8787) + /remote hosting
-│   ├── config.js                           # Environment config, LAN flags, rate limits, security flags
+│   ├── index.js                            # Native node:http API server, root status, & /remote hosting
+│   ├── config.js                           # Env loader (PORT/API_PORT), LAN flags, rate limits, security
+│   ├── remote-fallback-html.js             # Self-contained /remote UI fallback when dist/ is absent
 │   ├── ws/remote-ws.js                     # Pure-Node RFC 6455 WebSocket relay (/ws/remote)
 │   ├── middleware/
 │   │   ├── auth.js                         # Supabase Bearer JWT verification & loopback boundary check
 │   │   ├── rate-limit.js                   # Sliding-window HTTP 429 rate limiter
-│   │   └── validation.js                   # CORS LAN check, JSON body limits, input & error sanitization
+│   │   └── validation.js                   # CORS (HTTP/HTTPS + LAN/Vercel), JSON limits & sanitization
 │   ├── providers/                          # Ollama, Gemini, Groq, OpenRouter (:free), fallback registry
 │   ├── prompts/                            # Copilot, speaker notes, rehearsal feedback prompt builders
-│   ├── services/remote-session-service.js  # Single-use pairing, multi-device auth, command allowlist
+│   ├── services/remote-session-service.js  # Single-use pairing, multi-device auth, delta state sync
 │   ├── schema/supabase-schema.sql          # Postgres tables, triggers, Storage & RLS policies
 │   └── utils/network.js                    # LAN IPv4 discovery & origin allowlist helpers
 ├── src/
-│   ├── main.js                             # App controller, router, presenter orchestration
+│   ├── main.js                             # App controller, router, presenter & remote orchestration
 │   ├── present-main.js                     # Projector window renderer, annotations, blank screens
 │   ├── remote-main.js                      # Smartphone remote controller, QR scan, swipe/touchpad
 │   ├── components/                         # Dashboard, Library, AI Chat, Rehearsal, Analytics, Settings,
@@ -255,24 +331,26 @@ Local Rule-Based & BM25 Extractive Fallback (100% Offline)
 
 ## Security Highlights
 
-- **Server-Side JWT Verification:** Protected `/api/ai/*`, `/api/remote/network`, and `/api/remote/sessions` routes verify Bearer tokens server-side via Supabase `auth.getUser(token)` and reject unauthenticated non-loopback requests (`401 AUTH_REQUIRED`). Setting `REQUIRE_API_AUTH=true` enforces JWT verification even on localhost.
-- **No Frontend Secrets:** Provider API keys (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) and any Supabase service-role keys never ship in `VITE_*` variables or client bundles.
-- **Remote Pairing Security:** Pairing codes are cryptographically random (`crypto.randomInt`), single-use, 5-minute TTL, rate-limited on failure (`429`), require presenter approval, issue separate 256-bit host/remote tokens passed in WebSocket `AUTH` payloads (never URLs), and enforce strict command allowlists and `[0, 1]` coordinate bounds.
+- **Server-Side JWT Verification:** Protected `/api/ai/*` routes validate `Authorization: Bearer <token>` via Supabase `auth.getUser(token)` and reject unauthenticated non-loopback requests (`401 AUTH_REQUIRED`). Setting `REQUIRE_API_AUTH=true` enforces JWT verification across `/api/remote/sessions` and `/api/remote/network` as well.
+- **No Frontend Secrets:** `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, and Supabase service-role keys never ship in `VITE_*` variables or client bundles.
+- **Remote Pairing Security:** Cryptographic `randomInt` 6-digit codes (single-use, 5-minute TTL), failed-pair rate limiting (`429`), explicit presenter approval, 256-bit `hostToken`/`remoteToken` separation sent in WebSocket `AUTH` frames (never URLs), strict command allowlists, and `[0, 1]` coordinate bounds.
 - Full security architecture: [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Environment Configuration
 
-Copy `.env.example` to `.env`. Common variables:
+Copy [.env.example](.env.example) to `.env`:
 
 | Variable | Default | Description |
 |---|---|---|
-| `API_HOST` / `API_PORT` | `0.0.0.0` / `8787` | API & WebSocket bind address (`127.0.0.1` if `REMOTE_LAN_ENABLED=false`) |
+| `PORT` / `API_PORT` | `8787` | API & WebSocket port (`PORT` takes precedence on Render/cloud hosts) |
+| `API_HOST` | `0.0.0.0` | Bind address (`127.0.0.1` when `REMOTE_LAN_ENABLED=false`) |
 | `VITE_PORT` | `5173` | Vite dev server port |
 | `REMOTE_LAN_ENABLED` | `true` | Enables local Wi-Fi smartphone remote binding & LAN origin allowlisting |
-| `REMOTE_PUBLIC_URL` | *(empty)* | Optional `https://` backend origin for Internet Mode |
-| `REQUIRE_API_AUTH` | `false` | Set `true` to require verified Supabase JWTs even on localhost loopback requests |
+| `VITE_REMOTE_PUBLIC_URL` / `REMOTE_PUBLIC_URL` | *(empty)* | HTTPS backend origin for Internet Mode (e.g., `https://slidepilot-ai.onrender.com`) |
+| `ALLOWED_ORIGINS` | `localhost` + `127.0.0.1` | Comma-separated extra allowed origins (`*.vercel.app` & same-host HTTPS allowed automatically) |
+| `REQUIRE_API_AUTH` | `false` | Set `true` to require verified Supabase JWTs on all protected endpoints including localhost |
 | `AI_PROVIDER_PRIORITY` | `ollama,gemini,groq,openrouter` | Ordered free-provider fallback chain |
 | `OLLAMA_ENABLED` / `OLLAMA_MODEL` | `false` / `llama3.2` | Local Ollama inference settings |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | *(empty)* / `gemini-2.5-flash` | Optional free-tier Google Gemini API |
@@ -287,10 +365,11 @@ Copy `.env.example` to `.env`. Common variables:
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Starts Node API/WebSocket server (`:8787`) and Vite dev server (`:5173`, LAN-enabled) |
-| `npm run server` | Starts only the Node API & WebSocket server |
+| `npm start` | Starts the production Node API & WebSocket server (`node server/index.js`) |
+| `npm run server` | Alias to start only the Node API & WebSocket server |
 | `npm run dev:vite` | Starts Vite strictly bound to `127.0.0.1` |
 | `npm run build` | Builds optimized multi-entry production assets into `dist/` |
-| `npm run preview` | Previews `dist/` build with `/api` and `/ws` proxies |
+| `npm run preview` | Previews `dist/` build with `/api`, `/ws`, and `/remote` support |
 | `npm test` | Runs all Node unit & integration tests (`tests/unit/*.test.mjs`, `tests/integration/*.test.mjs`) |
 | `npm run test:unit` | Runs unit tests only |
 | `npm run test:integration` | Runs backend API, JWT security, WebSocket remote, and `postMessage` bridge tests |
@@ -298,16 +377,17 @@ Copy `.env.example` to `.env`. Common variables:
 | `npm run test:e2e:cloud` | Runs live Supabase Auth E2E (`supabase-live.spec.mjs`; skips cleanly if `E2E_*` vars are unset) |
 | `npm run test:e2e` | Runs the complete Playwright E2E suite |
 
-See [TESTING.md](TESTING.md) for configuring live Supabase E2E environment variables.
+See [TESTING.md](TESTING.md) for configuring live Supabase E2E test credentials.
 
 ---
 
 ## Troubleshooting
 
-- **Live Vercel link asks for Vercel login:** Preview branch URLs (`*-git-main-*.vercel.app`) can be gated by Vercel Deployment Protection. Disable Deployment Protection in Vercel Project Settings or use your public production URL.
-- **Smartphone can't open the remote URL:** Ensure your laptop and phone are on the same private Wi-Fi network (not Guest/Campus AP-isolated Wi-Fi or cellular data), and allow Node.js on Private networks in Windows Defender Firewall for ports `5173` and `8787`.
-- **AI Copilot uses local extractive fallback:** When running static-only on Vercel without a backend, or when no keys are configured locally, SlidePilot uses the offline BM25 extractive fallback. To use live LLMs locally, enable **Ollama** (`OLLAMA_ENABLED=true`) or add a free Gemini/Groq/OpenRouter key to `.env` and restart `npm run dev`.
-- **Voice commands / microphone not working:** `SpeechRecognition` works best in Chromium/Chrome/Edge over `https://` (like Vercel) or `localhost` with microphone permission granted; text command input and manual rehearsal transcript editing work everywhere.
+- **Internet Mode shows `◌ Waking Backend…` or takes ~30s on first connect:** Free Render web services sleep after 15 minutes of inactivity. Wait for the automatic wake retry to complete, or visit `https://<your-render-url>/api/health` once before presenting.
+- **Internet Mode shows `● Backend Offline` on Vercel:** Verify your Render service is live at `/api/health`, check that `REQUIRE_API_AUTH` is `false` on Render if using Local Mode, and confirm the **Online Backend URL** in the Connect Smartphone dialog matches your `https://...onrender.com` URL.
+- **Smartphone cannot connect in Local Wi-Fi Mode:** Ensure both devices are on the **same private Wi-Fi** (not cellular data or Guest/Campus AP-isolated Wi-Fi), allow Node.js on Private networks in Windows Defender Firewall for ports `5173` and `8787`, and switch the **Network adapter IP** dropdown in the modal if your laptop has virtual/VPN adapters.
+- **AI Copilot uses local extractive fallback:** When running static-only on Vercel without a backend URL, or when no keys are configured locally, SlidePilot uses the offline BM25 extractive fallback. Enable **Ollama** (`OLLAMA_ENABLED=true`) or add a Gemini/Groq/OpenRouter key in `.env` / Render Environment Variables.
+- **Voice commands / microphone not working:** `SpeechRecognition` works best in Chrome/Edge over `https://` (like Vercel) or `localhost` with microphone permission enabled; text command input and manual rehearsal transcript editing work everywhere.
 
 ---
 
