@@ -212,7 +212,62 @@ export function createApiServer({
         return;
       }
 
-      if (req.method === 'GET' && url.pathname === '/api/health') {
+      if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '')) {
+        const accept = String(req.headers.accept || '');
+        if (accept.includes('text/html')) {
+          const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SlidePilot AI v3.0 — Backend Relay</title>
+    <link rel="icon" type="image/svg+xml" href="/slidepilotai-logo.svg" />
+    <style>
+      body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#070b18;color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:20px}
+      .card{max-width:520px;width:100%;background:#11182c;border:1px solid rgba(148,163,184,.25);border-radius:18px;padding:24px;display:grid;gap:14px}
+      .badge{display:inline-flex;align-items:center;gap:6px;width:fit-content;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(34,197,94,.16);color:#86efac}
+      p{margin:0;color:#cbd5e1;font-size:14px;line-height:1.5}
+      .links{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+      a{display:inline-flex;align-items:center;padding:10px 14px;border-radius:10px;text-decoration:none;font-weight:600;font-size:13px;background:#18223d;color:#f8fafc;border:1px solid rgba(148,163,184,.25)}
+      a.primary{background:#7c83ff;border-color:#7c83ff;color:#fff}
+      code{background:#18223d;padding:2px 6px;border-radius:6px;font-size:12px}
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <span class="badge">● Backend Online</span>
+      <h1 style="margin:0;font-size:20px;">SlidePilot AI v3.0 — Remote &amp; AI Backend</h1>
+      <p>The Node.js API and WebSocket relay (<code>/ws/remote</code>) is running. Open your SlidePilot frontend (Vercel or localhost) and click <strong>Connect Smartphone → Internet Mode (HTTPS)</strong> using this origin.</p>
+      <div class="links">
+        <a class="primary" href="/remote">Open Smartphone Remote</a>
+        <a href="/api/health">API Health JSON</a>
+      </div>
+    </main>
+  </body>
+</html>`;
+          res.writeHead(200, { 'Content-Type': MIME_TYPES['.html'] });
+          res.end(req.method === 'HEAD' ? undefined : html);
+          return;
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'slidepilot-api',
+          version: '3.0.0',
+          endpoints: {
+            health: '/api/health',
+            remote: '/remote',
+            ws: '/ws/remote',
+          },
+        }, req.method === 'HEAD');
+      }
+
+      if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/api/health') {
         return sendJson(res, 200, {
           ok: true,
           service: 'slidepilot-api',
@@ -220,7 +275,7 @@ export function createApiServer({
           authRequired: requireAuth,
           remoteLanEnabled: config.remoteLan?.enabled !== false,
           ai: registry.getStatus(),
-        });
+        }, req.method === 'HEAD');
       }
 
       if (req.method === 'GET' && url.pathname === '/api/ai/status') {
@@ -643,9 +698,9 @@ async function runProviderTask(registry, { preferredId, providerPriority, task }
   return { result, provider, usedFallback: false };
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, headOnly = false) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(payload));
+  res.end(headOnly ? undefined : JSON.stringify(payload));
 }
 
 // Start server directly when run as CLI entrypoint

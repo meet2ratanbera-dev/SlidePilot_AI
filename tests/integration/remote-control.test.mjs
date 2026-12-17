@@ -320,6 +320,15 @@ test('Cloud/HTTPS CORS allows same-host HTTPS, Vercel origins, and fallback /rem
     });
     assert.equal(remotePage.status, 200);
     assert.ok(remotePage.body.includes('SlidePilot AI Remote'));
+
+    // Root / returns 200 JSON (or HTML status page for browsers) instead of 404
+    const rootJson = await fetch(`${baseUrl}/`);
+    assert.equal(rootJson.status, 200);
+    assert.equal((await rootJson.json()).ok, true);
+
+    const rootHtml = await fetch(`${baseUrl}/`, { headers: { Accept: 'text/html' } });
+    assert.equal(rootHtml.status, 200);
+    assert.ok((await rootHtml.text()).includes('Backend Online'));
   } finally {
     server.close();
   }
