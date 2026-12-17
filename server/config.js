@@ -60,7 +60,7 @@ export function getServerConfig() {
   }
 
   return {
-    port: Number(process.env.API_PORT || 8787),
+    port: Number(process.env.PORT || process.env.API_PORT || 8787),
     host: process.env.API_HOST || (remoteLanEnabled ? '0.0.0.0' : '127.0.0.1'),
     vitePort: Number(process.env.VITE_PORT || 5173),
     remoteLan: {
