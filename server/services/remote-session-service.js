@@ -470,9 +470,24 @@ export function createRemoteSessionService({
       ...(statePatch.nextPreview !== undefined ? { nextPreview: sanitizePreview(statePatch.nextPreview) } : {}),
     };
 
+    const includesPreviews =
+      statePatch.currentPreview !== undefined || statePatch.nextPreview !== undefined;
+    const broadcastState = includesPreviews
+      ? session.state
+      : {
+          current: session.state.current,
+          total: session.state.total,
+          title: session.state.title,
+          notes: session.state.notes,
+          paused: session.state.paused,
+          screenMode: session.state.screenMode,
+          totalElapsedSec: session.state.totalElapsedSec,
+          activeTool: session.state.activeTool,
+        };
+
     sendToApprovedRemotes(session, {
       type: 'SLIDE_CHANGED',
-      state: session.state,
+      state: broadcastState,
     });
     return session.state;
   }

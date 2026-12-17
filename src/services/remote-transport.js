@@ -39,6 +39,19 @@ export function buildWsUrl(httpOrigin) {
   return url.toString();
 }
 
+export async function fetchWithTimeout(url, options = {}, timeoutMs = 12_000) {
+  if (typeof AbortController === 'undefined' || !timeoutMs) {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createHostRemoteTransport({
   backendOrigin = window.location.origin,
   sessionId,
@@ -48,6 +61,7 @@ export function createHostRemoteTransport({
   onDevicesUpdated,
   onStatusChange,
 }) {
+  const cleanOrigin = normalizeBackendOrigin(backendOrigin, window.location.origin);
   let ws = null;
   let closed = false;
   let reconnectTimer = null;
@@ -63,7 +77,7 @@ export function createHostRemoteTransport({
   function connect() {
     if (closed) return;
     clearTimeout(reconnectTimer);
-    const wsUrl = buildWsUrl(backendOrigin);
+    const wsUrl = buildWsUrl(cleanOrigin);
 
     try {
       ws = new WebSocket(wsUrl);
@@ -143,14 +157,18 @@ export function createHostRemoteTransport({
   }
 
   async function apiPost(path, body = {}) {
-    const res = await fetch(`${backendOrigin}${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${hostToken}`,
+    const res = await fetchWithTimeout(
+      `${cleanOrigin}${path}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${hostToken}`,
+        },
+        body: JSON.stringify({ sessionId, ...body }),
       },
-      body: JSON.stringify({ sessionId, ...body }),
-    });
+      12_000
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
     return data;
@@ -216,6 +234,7 @@ export function createSmartphoneTransport({
   onDisconnected,
   onStatusChange,
 }) {
+  const cleanOrigin = normalizeBackendOrigin(backendOrigin, window.location.origin);
   let ws = null;
   let closed = false;
   let reconnectTimer = null;
@@ -223,19 +242,34 @@ export function createSmartphoneTransport({
   let pingTimer = null;
   let attempts = 0;
   let cmdSeq = 0;
+  let pollInFlight = false;
+  let approvedNotified = false;
 
   function setStatus(transportState, detail = '') {
     onStatusChange?.({ transportState, detail });
   }
 
+  function notifyApprovedOnce(state) {
+    if (!approvedNotified) {
+      approvedNotified = true;
+      onApproved?.(state);
+    }
+    if (state) onStateUpdate?.(state);
+  }
+
   function startHttpFallbackPolling() {
     clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
-      if (closed || ws?.readyState === WebSocket.OPEN) return;
+      if (closed || ws?.readyState === WebSocket.OPEN || pollInFlight) return;
+      pollInFlight = true;
       try {
-        const res = await fetch(`${backendOrigin}/api/remote/state?sessionId=${encodeURIComponent(sessionId)}`, {
-          headers: { Authorization: `Bearer ${remoteToken}` },
-        });
+        const res = await fetchWithTimeout(
+          `${cleanOrigin}/api/remote/state?sessionId=${encodeURIComponent(sessionId)}`,
+          {
+            headers: { Authorization: `Bearer ${remoteToken}` },
+          },
+          8000
+        );
         if (res.status === 401) {
           stopAndNotifyDisconnect('Session expired or disconnected by presenter.');
           return;
@@ -243,10 +277,11 @@ export function createSmartphoneTransport({
         if (!res.ok) return;
         const data = await res.json();
         if (data.status === 'approved' && data.state) {
-          onApproved?.(data.state);
-          onStateUpdate?.(data.state);
+          notifyApprovedOnce(data.state);
         }
-      } catch {}
+      } catch {} finally {
+        pollInFlight = false;
+      }
     }, 1800);
   }
 
@@ -262,7 +297,7 @@ export function createSmartphoneTransport({
   function connect() {
     if (closed) return;
     clearTimeout(reconnectTimer);
-    const wsUrl = buildWsUrl(backendOrigin);
+    const wsUrl = buildWsUrl(cleanOrigin);
 
     try {
       ws = new WebSocket(wsUrl);
@@ -294,15 +329,13 @@ export function createSmartphoneTransport({
         if (msg.type === 'AUTH_OK') {
           setStatus('connected', 'Live WebSocket');
           if (msg.deviceStatus === 'approved') {
-            onApproved?.(msg.state);
-            onStateUpdate?.(msg.state);
+            notifyApprovedOnce(msg.state);
           }
           return;
         }
         if (msg.type === 'PAIR_APPROVED') {
           setStatus('connected', 'Live WebSocket');
-          onApproved?.(msg.state);
-          onStateUpdate?.(msg.state);
+          notifyApprovedOnce(msg.state);
           return;
         }
         if (msg.type === 'PAIR_REJECTED') {
@@ -362,14 +395,18 @@ export function createSmartphoneTransport({
     }
 
     try {
-      const res = await fetch(`${backendOrigin}/api/remote/command`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${remoteToken}`,
+      const res = await fetchWithTimeout(
+        `${cleanOrigin}/api/remote/command`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${remoteToken}`,
+          },
+          body: JSON.stringify({ sessionId, commandId, command }),
         },
-        body: JSON.stringify({ sessionId, commandId, command }),
-      });
+        8000
+      );
       if (res.status === 401) {
         stopAndNotifyDisconnect('Remote session expired or ended.');
         return { ok: false };

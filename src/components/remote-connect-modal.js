@@ -27,13 +27,14 @@ export function createRemoteConnectModal({
 
   let state = {
     networkInfo: networkInfo || {},
+    selectedLanIp: networkInfo?.primaryLanIp || networkInfo?.lanIps?.[0] || '',
     pairingCode: initialSession?.pairingCode || '',
     pairingExpiresAt: initialSession?.pairingExpiresAt || null,
     remoteEnabled: Boolean(initialSession && initialSession.remoteEnabled !== false),
     devices: [],
-    transportMode: initialSession ? 'connecting' : 'offline',
+    transportMode: initialSession ? 'connecting' : (backendError ? 'offline' : 'connecting'),
     connectionMode: initialMode,
-    internetOrigin: initialInternetOrigin || networkInfo?.publicRemoteUrl || '',
+    internetOrigin: (initialInternetOrigin || networkInfo?.publicRemoteUrl || '').replace(/\/+$/, ''),
     backendError: backendError || '',
     qrSvg: '',
   };
@@ -42,12 +43,16 @@ export function createRemoteConnectModal({
 
   function resolveTargetUrl() {
     if (state.connectionMode === 'internet' && state.internetOrigin) {
-      return `${state.internetOrigin.replace(/\/$/, '')}/remote`;
+      const cleanBackend = state.internetOrigin.replace(/\/+$/, '');
+      if (window.location.protocol === 'https:' && cleanBackend !== window.location.origin) {
+        return `${window.location.origin}/remote?backend=${encodeURIComponent(cleanBackend)}`;
+      }
+      return `${cleanBackend}/remote`;
     }
-    const primaryIp = state.networkInfo?.primaryLanIp;
+    const lanIp = state.selectedLanIp || state.networkInfo?.primaryLanIp;
     const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '5173');
-    if (primaryIp) {
-      return `${window.location.protocol}//${primaryIp}:${port}/remote`;
+    if (lanIp) {
+      return `${window.location.protocol}//${lanIp}:${port}/remote`;
     }
     return `${window.location.origin}/remote`;
   }
@@ -68,6 +73,11 @@ export function createRemoteConnectModal({
 
   function remainingCodeText() {
     if (!state.pairingCode) {
+      if (state.transportMode === 'connecting' || state.transportMode === 'waking') {
+        return state.transportMode === 'waking'
+          ? 'Waking online backend… (free servers take up to ~30s)'
+          : 'Generating pairing code…';
+      }
       return state.backendError
         ? 'Backend server required to generate a pairing code'
         : 'Code used or expired — generate a new code';
@@ -85,7 +95,8 @@ export function createRemoteConnectModal({
     const targetUrl = resolveTargetUrl();
     const pendingDevices = state.devices.filter(d => d.status === 'pending');
     const approvedDevices = state.devices.filter(d => d.status === 'approved');
-    const hasLanIp = Boolean(state.networkInfo?.primaryLanIp);
+    const lanIps = Array.isArray(state.networkInfo?.lanIps) ? state.networkInfo.lanIps : [];
+    const hasLanIp = Boolean(state.selectedLanIp || state.networkInfo?.primaryLanIp);
     const hasSession = Boolean(state.pairingCode || state.transportMode === 'websocket');
     const statusBadgeClass = state.transportMode === 'websocket'
       ? 'badge-success'
@@ -96,7 +107,11 @@ export function createRemoteConnectModal({
       ? '● Live WS'
       : state.transportMode === 'offline'
         ? '● Backend Offline'
-        : '◌ Syncing';
+        : state.transportMode === 'waking'
+          ? '◌ Waking Backend…'
+          : state.transportMode === 'connecting'
+            ? '◌ Connecting…'
+            : '◌ Syncing';
 
     backdrop.innerHTML = `
       <div class="modal-dialog" style="max-width:640px;max-height:90vh;overflow:auto;">
@@ -126,9 +141,11 @@ export function createRemoteConnectModal({
 
         ${state.backendError ? `
           <div style="font-size:12px;color:var(--text-secondary);padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);margin-bottom:14px;line-height:1.5;">
-            <strong style="color:var(--amber);">Node Backend Needed for Smartphone Remote:</strong>
-            Static hosts like Vercel only serve the frontend — the WebSocket relay (<code>server/index.js</code>) is not running on this domain.
-            Run <code>npm run dev</code> locally for <strong>Local Wi-Fi Mode</strong>, or host <code>server/index.js</code> (Render, Railway, Fly.io, or Cloudflare Tunnel) and enter its <code>https://...</code> URL below.
+            <strong style="color:var(--amber);">Backend Connection Issue:</strong>
+            ${escapeHtml(state.backendError)}
+            <div style="margin-top:4px;opacity:0.9;">
+              Run <code>npm run dev</code> locally for <strong>Local Wi-Fi Mode</strong>, or host <code>server/index.js</code> (Render, Railway, Fly.io) and enter its <code>https://...</code> URL below for <strong>Internet Mode</strong>.
+            </div>
           </div>
         ` : ''}
 
@@ -166,10 +183,20 @@ export function createRemoteConnectModal({
         </div>
 
         ${state.connectionMode === 'local' ? `
-          <div style="font-size:11.5px;color:var(--text-secondary);padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.24);margin-bottom:14px;">
-            ${hasLanIp
-              ? `<strong>Local Wi-Fi Notice:</strong> Ensure your phone and laptop are on the same private Wi-Fi. Guest Wi-Fi isolation or Windows Firewall may block port <code>${escapeHtml(window.location.port || '5173')}</code>. Local HTTP is unencrypted — use trusted private networks only.`
-              : `<strong>No Private LAN IP Detected:</strong> Connect to Wi-Fi or Ethernet so your laptop receives a local network address (e.g. <code>192.168.x.x</code>).`}
+          <div style="font-size:11.5px;color:var(--text-secondary);padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.24);margin-bottom:14px;display:grid;gap:8px;">
+            <div>
+              ${hasLanIp
+                ? `<strong>Local Wi-Fi Notice:</strong> Ensure your phone and laptop are on the same private Wi-Fi. Guest Wi-Fi isolation or Windows Firewall may block port <code>${escapeHtml(window.location.port || '5173')}</code>. Local HTTP is unencrypted — use trusted private networks only.`
+                : `<strong>No Private LAN IP Detected:</strong> Connect to Wi-Fi or Ethernet so your laptop receives a local network address (e.g. <code>192.168.x.x</code>).`}
+            </div>
+            ${lanIps.length > 1 ? `
+              <label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span>Network adapter IP:</span>
+                <select class="select" id="lanIpSelect" style="width:auto;padding:4px 8px;font-size:12px;">
+                  ${lanIps.map(ip => `<option value="${escapeHtml(ip)}" ${ip === (state.selectedLanIp || state.networkInfo?.primaryLanIp) ? 'selected' : ''}>${escapeHtml(ip)}</option>`).join('')}
+                </select>
+              </label>
+            ` : ''}
           </div>
         ` : ''}
 
@@ -226,15 +253,26 @@ export function createRemoteConnectModal({
     backdrop.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', close));
     backdrop.querySelectorAll('[data-net-mode]').forEach(b => {
       b.addEventListener('click', () => {
-        state.connectionMode = b.dataset.netMode;
-        onModeChange?.(state.connectionMode, state.internetOrigin);
+        const nextMode = b.dataset.netMode;
+        state.connectionMode = nextMode;
+        state.backendError = '';
+        state.transportMode = nextMode === 'internet' && !state.internetOrigin ? 'offline' : 'connecting';
         render();
+        onModeChange?.(state.connectionMode, state.internetOrigin);
       });
     });
     backdrop.querySelector('#applyInternetBtn')?.addEventListener('click', () => {
-      const val = backdrop.querySelector('#internetBackendInput')?.value.trim() || '';
+      const val = (backdrop.querySelector('#internetBackendInput')?.value || '').trim().replace(/\/+$/, '');
       state.internetOrigin = val;
+      state.backendError = '';
+      state.pairingCode = '';
+      state.pairingExpiresAt = null;
+      state.transportMode = val ? 'connecting' : 'offline';
+      render();
       onModeChange?.(state.connectionMode, val);
+    });
+    backdrop.querySelector('#lanIpSelect')?.addEventListener('change', e => {
+      state.selectedLanIp = e.target.value;
       render();
     });
     backdrop.querySelector('#remoteEnabledToggle')?.addEventListener('change', e => {
@@ -288,7 +326,15 @@ export function createRemoteConnectModal({
 
   return {
     update(patch = {}) {
-      state = { ...state, ...patch };
+      const nextNet = patch.networkInfo;
+      let nextSelectedIp = state.selectedLanIp;
+      if (nextNet) {
+        const ips = Array.isArray(nextNet.lanIps) ? nextNet.lanIps : [];
+        if (!nextSelectedIp || (ips.length && !ips.includes(nextSelectedIp))) {
+          nextSelectedIp = nextNet.primaryLanIp || ips[0] || '';
+        }
+      }
+      state = { ...state, ...patch, selectedLanIp: nextSelectedIp };
       render();
     },
     close,

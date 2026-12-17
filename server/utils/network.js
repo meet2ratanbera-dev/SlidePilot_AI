@@ -20,7 +20,7 @@ function scoreInterface(name = '', ip = '') {
   else if (ip.startsWith('172.')) score += 10;
 
   if (/wi-?fi|wlan|wireless|en0|eth0|ethernet/i.test(lower)) score += 25;
-  if (/vethernet|wsl|hyper-v|vmware|virtualbox|vbox|docker|tailscale|zerotier|loopback/i.test(lower)) score -= 40;
+  if (/vethernet|wsl|hyper-v|vmware|vmnet|virtualbox|vbox|virtual|docker|tailscale|zerotier|loopback|wireguard|nordlynx|proton|openvpn|hamachi|radmin|npcap|tap-?windows|utun|tun\d|bluetooth|br-/i.test(lower)) score -= 50;
   return score;
 }
 
@@ -64,15 +64,25 @@ export function getLocalNetworkAddresses(interfacesFn = networkInterfaces) {
 /**
  * Checks if an Origin header matches an allowed static origin or an active local-network SlidePilot origin.
  */
-export function isAllowedSlidePilotOrigin(origin, { allowedOrigins = [], lanIps = [], allowedPorts = [5173, 4173, 8787] } = {}) {
+export function isAllowedSlidePilotOrigin(
+  origin,
+  { allowedOrigins = [], lanIps = [], allowedPorts = [5173, 4173, 8787], allowHostedOrigins = true } = {}
+) {
   if (!origin) return true;
   if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) return true;
 
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname;
+    const host = parsed.hostname.toLowerCase();
     const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+
+    if (allowHostedOrigins && parsed.protocol === 'https:' && port === 443) {
+      if (host.endsWith('.vercel.app') || host.endsWith('.onrender.com')) {
+        return true;
+      }
+    }
+
     if (!allowedPorts.includes(port)) return false;
     if (host === '127.0.0.1' || host === 'localhost') return true;
     return lanIps.includes(host) || isPrivateIpv4(host);

@@ -4,17 +4,21 @@ import { resolve } from 'node:path';
 const remoteLanEnabled = process.env.REMOTE_LAN_ENABLED !== 'false';
 
 function remoteShortUrlPlugin() {
+  const rewriteRemote = (req, _res, next) => {
+    if (req.url === '/remote' || req.url === '/remote/') {
+      req.url = '/remote.html';
+    } else if (req.url?.startsWith('/remote?')) {
+      req.url = req.url.replace('/remote?', '/remote.html?');
+    }
+    next();
+  };
   return {
     name: 'slidepilot-remote-rewrite',
     configureServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        if (req.url === '/remote' || req.url === '/remote/') {
-          req.url = '/remote.html';
-        } else if (req.url?.startsWith('/remote?')) {
-          req.url = req.url.replace('/remote?', '/remote.html?');
-        }
-        next();
-      });
+      server.middlewares.use(rewriteRemote);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(rewriteRemote);
     },
   };
 }

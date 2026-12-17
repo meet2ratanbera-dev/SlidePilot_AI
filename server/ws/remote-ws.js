@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_FRAME_BYTES = 384 * 1024; // 384 KB cap for WS messages
+const MAX_FRAME_BYTES = 1024 * 1024; // 1 MB cap for WS messages
 const AUTH_TIMEOUT_MS = 5000;
 const HEARTBEAT_INTERVAL_MS = 20_000;
 
@@ -89,7 +89,7 @@ export function attachRemoteWebSocketServer(server, { remoteService, isOriginAll
     }
 
     const origin = req.headers.origin;
-    if (origin && !isOriginAllowed(origin)) {
+    if (origin && !isOriginAllowed(origin, req)) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;

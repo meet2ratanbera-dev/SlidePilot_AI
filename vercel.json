@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/remote", "destination": "/remote.html" },
+    { "source": "/remote/", "destination": "/remote.html" },
+    { "source": "/present", "destination": "/present.html" },
+    { "source": "/present/", "destination": "/present.html" }
+  ]
+}

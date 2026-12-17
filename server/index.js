@@ -14,7 +14,8 @@ import {
 import { createRemoteSessionService } from './services/remote-session-service.js';
 import { attachRemoteWebSocketServer } from './ws/remote-ws.js';
 import { getLocalNetworkAddresses, isAllowedSlidePilotOrigin } from './utils/network.js';
-import { authenticateApiRequest, createSupabaseJwtVerifier, readBearerToken } from './middleware/auth.js';
+import { authenticateApiRequest, createSupabaseJwtVerifier, isLoopbackAddress, readBearerToken } from './middleware/auth.js';
+import { getFallbackRemoteHtml } from './remote-fallback-html.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import {
   applyCorsAndCheckOrigin,
@@ -114,6 +115,26 @@ export function createApiServer({
     return auth;
   }
 
+  async function requireRemoteHostAccess(req, res) {
+    if (requireAuth) {
+      return requireProtectedUser(req, res);
+    }
+    const token = readBearerToken(req);
+    if (token && resolvedVerifier) {
+      const verified = await resolvedVerifier(token);
+      if (!verified?.ok) {
+        sendJson(res, verified.status, { error: verified.error, code: verified.code });
+        return null;
+      }
+      return { ok: true, mode: 'cloud', user: verified.user, token };
+    }
+    return {
+      ok: true,
+      mode: 'relay',
+      user: { id: null, email: '', role: 'remote-host' },
+    };
+  }
+
   function serveRemoteStaticAsset(req, res, pathname) {
     // Only expose remote.html, logo, and built /assets/* needed by the mobile remote UI
     let relPath = null;
@@ -145,11 +166,25 @@ export function createApiServer({
     }
 
     if (relPath === 'remote.html') {
-      // In dev when dist/ isn't built, redirect to Vite dev server on same host
       const rawHost = String(req.headers.host || '127.0.0.1:8787').split(':')[0];
-      const vitePort = config.vitePort || 5173;
-      res.writeHead(302, { Location: `http://${rawHost}:${vitePort}/remote.html` });
-      res.end();
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+      const isPrivateOrLocalHost =
+        rawHost === '127.0.0.1' ||
+        rawHost === 'localhost' ||
+        rawHost.startsWith('192.168.') ||
+        rawHost.startsWith('10.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(rawHost);
+
+      // In local dev when dist/ isn't built, redirect to Vite dev server; on public/cloud hosts, serve standalone fallback UI.
+      if (forwardedProto !== 'https' && !process.env.RENDER && (isPrivateOrLocalHost || isLoopbackAddress(req.socket?.remoteAddress))) {
+        const vitePort = config.vitePort || 5173;
+        res.writeHead(302, { Location: `http://${rawHost}:${vitePort}/remote.html` });
+        res.end();
+        return true;
+      }
+
+      res.writeHead(200, { 'Content-Type': MIME_TYPES['.html'] });
+      res.end(getFallbackRemoteHtml());
       return true;
     }
 
@@ -413,7 +448,7 @@ export function createApiServer({
 
       // --- Smartphone Remote Control Endpoints ---
       if (req.method === 'GET' && url.pathname === '/api/remote/network') {
-        const auth = await requireProtectedUser(req, res);
+        const auth = await requireRemoteHostAccess(req, res);
         if (!auth) return;
         const apiPort = server.address()?.port || config.port || 8787;
         const vitePort = config.vitePort || 5173;
@@ -434,7 +469,7 @@ export function createApiServer({
       }
 
       if (req.method === 'POST' && url.pathname === '/api/remote/sessions') {
-        const auth = await requireProtectedUser(req, res);
+        const auth = await requireRemoteHostAccess(req, res);
         if (!auth) return;
         if (!enforceRateLimit(req, res, 'remote-create', rateLimits.remoteCreateMax, auth.user)) return;
 
@@ -580,7 +615,11 @@ export function createApiServer({
 
   attachRemoteWebSocketServer(server, {
     remoteService,
-    isOriginAllowed: origin => {
+    isOriginAllowed: (origin, req) => {
+      const host = req?.headers?.host || '';
+      if (host && (origin === `http://${host}` || origin === `https://${host}`)) {
+        return true;
+      }
       const net = networkProvider();
       return isAllowedSlidePilotOrigin(origin, { allowedOrigins, lanIps: net.lanIps || [] });
     },

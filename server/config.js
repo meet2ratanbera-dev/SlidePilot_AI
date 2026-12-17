@@ -42,13 +42,30 @@ export function getServerConfig() {
   const supabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
   const remoteLanEnabled = process.env.REMOTE_LAN_ENABLED !== 'false';
 
+  const publicRemoteUrl = (process.env.REMOTE_PUBLIC_URL || process.env.VITE_REMOTE_PUBLIC_URL || '').trim();
+  const defaultOrigins = [
+    'http://127.0.0.1:5173',
+    'http://localhost:5173',
+    'http://127.0.0.1:4173',
+    'http://localhost:4173',
+    'http://127.0.0.1:8787',
+    'http://localhost:8787',
+  ];
+  for (const extra of [publicRemoteUrl, process.env.FRONTEND_URL]) {
+    if (extra) {
+      try {
+        defaultOrigins.push(new URL(extra).origin);
+      } catch {}
+    }
+  }
+
   return {
     port: Number(process.env.API_PORT || 8787),
     host: process.env.API_HOST || (remoteLanEnabled ? '0.0.0.0' : '127.0.0.1'),
     vitePort: Number(process.env.VITE_PORT || 5173),
     remoteLan: {
       enabled: remoteLanEnabled,
-      publicRemoteUrl: (process.env.REMOTE_PUBLIC_URL || '').trim(),
+      publicRemoteUrl,
     },
     aiProvider: (process.env.AI_PROVIDER || 'ollama').toLowerCase(),
     aiPriority: parseCsvList(
@@ -63,14 +80,7 @@ export function getServerConfig() {
     security: {
       requireAuth: process.env.REQUIRE_API_AUTH === 'true',
       allowLocalLoopbackWithoutSupabase: process.env.ALLOW_LOCAL_MODE_API !== 'false',
-      allowedOrigins: parseCsvList(process.env.ALLOWED_ORIGINS, [
-        'http://127.0.0.1:5173',
-        'http://localhost:5173',
-        'http://127.0.0.1:4173',
-        'http://localhost:4173',
-        'http://127.0.0.1:8787',
-        'http://localhost:8787',
-      ]),
+      allowedOrigins: parseCsvList(process.env.ALLOWED_ORIGINS, defaultOrigins),
       rateLimit: {
         windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
         aiMax: Number(process.env.RATE_LIMIT_AI_MAX || 40),

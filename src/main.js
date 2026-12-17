@@ -21,16 +21,49 @@ import { showConfirmModal, showPromptModal } from './components/modal.js';
 import { renderSidebar, setActiveNav, updateSidebarUser } from './components/sidebar.js';
 import { renderDashboardView } from './components/dashboard.js';
 
-const SAVED_REMOTE_BACKEND = (() => {
+function isLocalHostOrigin(hostname = window.location.hostname) {
+  return (
+    hostname === '127.0.0.1' ||
+    hostname === 'localhost' ||
+    hostname.startsWith('192.168.') ||
+    hostname.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
+  );
+}
+
+function safeNormalizeRemoteOrigin(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return '';
   try {
-    return (
-      localStorage.getItem('slidepilot-remote-backend') ||
-      import.meta.env?.VITE_REMOTE_PUBLIC_URL ||
-      ''
-    ).trim();
+    return new URL(input).origin;
+  } catch {
+    return input.replace(/\/+$/, '');
+  }
+}
+
+const CONFIGURED_REMOTE_BACKEND = (() => {
+  try {
+    const stored = safeNormalizeRemoteOrigin(localStorage.getItem('slidepilot-remote-backend'));
+    if (stored) return stored;
+    const envUrl = safeNormalizeRemoteOrigin(import.meta.env?.VITE_REMOTE_PUBLIC_URL);
+    if (envUrl) return envUrl;
+    if (window.location.hostname.endsWith('.vercel.app')) {
+      return 'https://slidepilot-ai.onrender.com';
+    }
+    return '';
   } catch {
     return '';
   }
+})();
+
+const INITIAL_REMOTE_MODE = (() => {
+  if (!isLocalHostOrigin()) return 'internet';
+  try {
+    if (localStorage.getItem('slidepilot-remote-mode') === 'internet' && CONFIGURED_REMOTE_BACKEND) {
+      return 'internet';
+    }
+  } catch {}
+  return 'local';
 })();
 
 const state = {
@@ -60,8 +93,11 @@ const state = {
   remoteHostSession: null,
   remoteTransport: null,
   remoteModal: null,
-  remoteBackendOrigin: SAVED_REMOTE_BACKEND || window.location.origin,
-  remoteConnectionMode: SAVED_REMOTE_BACKEND ? 'internet' : 'local',
+  remoteInternetOrigin: CONFIGURED_REMOTE_BACKEND,
+  remoteBackendOrigin: INITIAL_REMOTE_MODE === 'internet' && CONFIGURED_REMOTE_BACKEND
+    ? CONFIGURED_REMOTE_BACKEND
+    : window.location.origin,
+  remoteConnectionMode: INITIAL_REMOTE_MODE,
   rehearsalSnapshot: null,
   rehearsalMicListening: false,
   rehearsalLastReport: null,
@@ -828,9 +864,18 @@ function toggleRehearsalMic() {
 }
 
 // --- Smartphone Remote Pairing & Real-Time Sync ---
+const remotePreviewCache = new Map();
+let lastRemoteSlideKey = '';
+let latestRemoteDevices = [];
+let remoteConnectSeq = 0;
+
 function buildSlidePreviewPayload(slideNum) {
   const slide = state.extractedDeck?.slides?.[slideNum - 1];
   if (!slide) return null;
+  const cacheKey = `${state.activeDeckMeta?.id || 'deck'}:${slideNum}:${slide.title || ''}:${slide.thumbnailHtml?.length || 0}`;
+  if (remotePreviewCache.has(cacheKey)) {
+    return remotePreviewCache.get(cacheKey);
+  }
   let imageDataUrl = null;
   if (slide.thumbnailHtml) {
     const imgMatch = slide.thumbnailHtml.match(/src="(data:image\/[^"]+)"/i);
@@ -844,20 +889,27 @@ function buildSlidePreviewPayload(slideNum) {
       } catch {}
     }
   }
-  return {
+  const payload = {
     slideNumber: slide.slideNumber,
     title: slide.title || `Slide ${slideNum}`,
     text: (slide.text || '').slice(0, 420),
     imageDataUrl,
   };
+  if (remotePreviewCache.size > 60) remotePreviewCache.clear();
+  remotePreviewCache.set(cacheKey, payload);
+  return payload;
 }
 
-function buildRemoteHostState(slideState = presentationMgr.getState(), timers = presentationMgr.getTimers()) {
+function buildRemoteHostState(
+  slideState = presentationMgr.getState(),
+  timers = presentationMgr.getTimers(),
+  { includePreviews = true } = {}
+) {
   const current = slideState.current || 1;
   const total = slideState.total || state.extractedDeck?.totalSlides || 1;
   const slideObj = state.extractedDeck?.slides?.[current - 1];
   const notes = state.customNotesMap[current] ?? slideObj?.notes ?? slideState.notes ?? '';
-  return {
+  const payload = {
     current,
     total,
     title: slideState.title || state.activeDeckMeta?.name || 'Presentation',
@@ -865,9 +917,12 @@ function buildRemoteHostState(slideState = presentationMgr.getState(), timers = 
     paused: Boolean(slideState.paused),
     screenMode: slideState.screenMode || 'normal',
     totalElapsedSec: timers?.totalElapsedSec || 0,
-    currentPreview: buildSlidePreviewPayload(current),
-    nextPreview: current < total ? buildSlidePreviewPayload(current + 1) : null,
   };
+  if (includePreviews) {
+    payload.currentPreview = buildSlidePreviewPayload(current);
+    payload.nextPreview = current < total ? buildSlidePreviewPayload(current + 1) : null;
+  }
+  return payload;
 }
 
 async function handleIncomingRemoteCommand(command) {
@@ -916,27 +971,65 @@ async function handleIncomingRemoteCommand(command) {
   presentationMgr.sendAction(command);
 }
 
-async function ensureHostRemoteSession(backendOrigin = state.remoteBackendOrigin) {
-  if (state.remoteHostSession && state.remoteTransport) return state.remoteHostSession;
+async function ensureHostRemoteSession(backendOrigin = state.remoteBackendOrigin, { onWaking } = {}) {
+  const cleanOrigin = safeNormalizeRemoteOrigin(backendOrigin) || window.location.origin;
+  if (state.remoteHostSession && state.remoteTransport && state.remoteBackendOrigin === cleanOrigin) {
+    return state.remoteHostSession;
+  }
   const token = await authService.getAccessToken().catch(() => null);
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${backendOrigin}/api/remote/sessions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      requireApproval: true,
-      state: buildRemoteHostState(),
-    }),
-  });
-  const session = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(session.error || 'Remote session endpoint unavailable.');
+  const { createHostRemoteTransport, fetchWithTimeout } = await import('./services/remote-transport.js');
+  const isRemoteHttps = cleanOrigin !== window.location.origin && cleanOrigin.startsWith('https://');
+  const initialState = buildRemoteHostState(undefined, undefined, { includePreviews: true });
+  lastRemoteSlideKey = `${initialState.current}:${initialState.total}:${initialState.notes}:${initialState.title}`;
 
-  const { createHostRemoteTransport } = await import('./services/remote-transport.js');
+  async function requestSession(timeoutMs) {
+    const res = await fetchWithTimeout(
+      `${cleanOrigin}/api/remote/sessions`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          requireApproval: true,
+          state: initialState,
+        }),
+      },
+      timeoutMs
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || `Remote session endpoint unavailable (${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  let session;
+  try {
+    session = await requestSession(isRemoteHttps ? 25_000 : 8_000);
+  } catch (err) {
+    const retriable = isRemoteHttps && (!err.status || err.status >= 502 || err.name === 'AbortError');
+    if (!retriable) {
+      throw err?.name === 'AbortError'
+        ? new Error('Local backend timed out. Make sure `npm run dev` or `npm run server` is running.')
+        : err;
+    }
+    onWaking?.();
+    await new Promise(r => setTimeout(r, 2500));
+    session = await requestSession(30_000).catch(retryErr => {
+      throw retryErr?.name === 'AbortError'
+        ? new Error('Online backend timed out while waking up. Try again in a few seconds.')
+        : retryErr;
+    });
+  }
+
+  state.remoteBackendOrigin = cleanOrigin;
   state.remoteHostSession = session;
   state.remoteTransport = createHostRemoteTransport({
-    backendOrigin,
+    backendOrigin: cleanOrigin,
     sessionId: session.sessionId,
     hostToken: session.hostToken,
     onCommand: msg => handleIncomingRemoteCommand(msg.command),
@@ -948,6 +1041,7 @@ async function ensureHostRemoteSession(backendOrigin = state.remoteBackendOrigin
     },
     onDevicesUpdated: info => {
       const devices = info.devices || [];
+      latestRemoteDevices = devices;
       const pendingCount = devices.filter(d => d.status === 'pending').length;
       const connectedCount = devices.filter(d => d.status === 'approved' && d.connected).length;
       presenterConsole?.setRemoteStatus(connectedCount, pendingCount);
@@ -965,14 +1059,18 @@ async function ensureHostRemoteSession(backendOrigin = state.remoteBackendOrigin
   return session;
 }
 
-async function openRemotePairingModal() {
-  const isLocalHostOrigin =
-    window.location.hostname === '127.0.0.1' ||
-    window.location.hostname === 'localhost' ||
-    window.location.hostname.startsWith('192.168.') ||
-    window.location.hostname.startsWith('10.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(window.location.hostname);
+async function fetchRemoteNetworkInfo(backendOrigin, headers) {
+  const cleanOrigin = safeNormalizeRemoteOrigin(backendOrigin) || window.location.origin;
+  try {
+    const { fetchWithTimeout } = await import('./services/remote-transport.js');
+    const res = await fetchWithTimeout(`${cleanOrigin}/api/remote/network`, { headers }, 8_000);
+    return res.ok ? await res.json() : {};
+  } catch {
+    return {};
+  }
+}
 
+async function openRemotePairingModal() {
   const token = await authService.getAccessToken().catch(() => null);
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
@@ -981,31 +1079,63 @@ async function openRemotePairingModal() {
     import('./services/remote-transport.js'),
   ]);
 
-  let netRes = {};
-  let session = null;
-  let backendError = '';
+  const activeSession = state.remoteHostSession;
+  const activeTransportMode = activeSession ? (state.remoteTransport?.getMode?.() || 'connecting') : null;
 
-  try {
-    const [fetchedNet, createdSession] = await Promise.all([
-      fetch(`${state.remoteBackendOrigin}/api/remote/network`, { headers }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
-      ensureHostRemoteSession(state.remoteBackendOrigin),
-    ]);
-    netRes = fetchedNet;
-    session = createdSession;
-  } catch (err) {
-    backendError = err?.message || 'Remote session endpoint unavailable.';
-    if (!isLocalHostOrigin && state.remoteConnectionMode === 'local') {
-      state.remoteConnectionMode = 'internet';
+  async function connectModalToBackend(targetOrigin) {
+    const seq = ++remoteConnectSeq;
+    const cleanTarget = safeNormalizeRemoteOrigin(targetOrigin);
+    if (!cleanTarget) {
+      state.remoteModal?.update({
+        pairingCode: '',
+        pairingExpiresAt: null,
+        remoteEnabled: false,
+        transportMode: 'offline',
+        backendError: 'Enter your HTTPS backend URL (for example https://slidepilot-ai.onrender.com) and click Apply.',
+      });
+      return;
+    }
+
+    try {
+      const [fetchedNet, createdSession] = await Promise.all([
+        fetchRemoteNetworkInfo(cleanTarget, headers),
+        ensureHostRemoteSession(cleanTarget, {
+          onWaking: () => {
+            if (seq === remoteConnectSeq) {
+              state.remoteModal?.update({ transportMode: 'waking', backendError: '' });
+            }
+          },
+        }),
+      ]);
+      if (seq !== remoteConnectSeq) return;
+      state.remoteModal?.update({
+        networkInfo: fetchedNet,
+        devices: latestRemoteDevices,
+        pairingCode: createdSession.pairingCode,
+        pairingExpiresAt: createdSession.pairingExpiresAt,
+        remoteEnabled: createdSession.remoteEnabled !== false,
+        transportMode: state.remoteTransport?.getMode?.() || 'connecting',
+        backendError: '',
+      });
+    } catch (err) {
+      if (seq !== remoteConnectSeq) return;
+      state.remoteModal?.update({
+        pairingCode: '',
+        pairingExpiresAt: null,
+        remoteEnabled: false,
+        transportMode: 'offline',
+        backendError: err?.message || 'Remote session endpoint unavailable.',
+      });
     }
   }
 
   state.remoteModal?.close?.();
   state.remoteModal = createRemoteConnectModal({
-    networkInfo: netRes,
-    initialSession: session,
+    networkInfo: {},
+    initialSession: activeSession,
     initialMode: state.remoteConnectionMode,
-    initialInternetOrigin: state.remoteBackendOrigin !== window.location.origin ? state.remoteBackendOrigin : '',
-    backendError,
+    initialInternetOrigin: state.remoteInternetOrigin,
+    backendError: '',
     onRegenerateCode: () => state.remoteTransport?.regenerateCode(),
     onApproveDevice: (deviceId, approved) => state.remoteTransport?.approveDevice(deviceId, approved),
     onDisconnectDevice: deviceId => state.remoteTransport?.disconnectDevice(deviceId),
@@ -1017,26 +1147,33 @@ async function openRemotePairingModal() {
     },
     onModeChange: async (mode, customUrl) => {
       state.remoteConnectionMode = mode;
-      if (mode === 'internet' && customUrl) {
+      try { localStorage.setItem('slidepilot-remote-mode', mode); } catch {}
+
+      if (mode === 'internet') {
+        const rawTarget = (customUrl || state.remoteInternetOrigin || '').trim();
+        if (!rawTarget) {
+          remoteConnectSeq += 1;
+          await closeRemoteSession({ keepModal: true, awaitEnd: false });
+          state.remoteModal?.update({
+            pairingCode: '',
+            pairingExpiresAt: null,
+            remoteEnabled: false,
+            transportMode: 'offline',
+            backendError: 'Enter an HTTPS backend URL (e.g. https://slidepilot-ai.onrender.com) and click Apply.',
+          });
+          return;
+        }
         try {
-          const normalized = normalizeBackendOrigin(customUrl);
-          localStorage.setItem('slidepilot-remote-backend', normalized);
+          const normalized = normalizeBackendOrigin(rawTarget);
+          state.remoteInternetOrigin = normalized;
+          try { localStorage.setItem('slidepilot-remote-backend', normalized); } catch {}
           if (normalized !== state.remoteBackendOrigin || !state.remoteHostSession) {
-            await closeRemoteSession({ keepModal: true });
+            await closeRemoteSession({ keepModal: true, awaitEnd: false });
             state.remoteBackendOrigin = normalized;
-            const [nextNet, nextSess] = await Promise.all([
-              fetch(`${normalized}/api/remote/network`, { headers }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
-              ensureHostRemoteSession(normalized),
-            ]);
-            state.remoteModal?.update({
-              networkInfo: nextNet,
-              pairingCode: nextSess.pairingCode,
-              pairingExpiresAt: nextSess.pairingExpiresAt,
-              remoteEnabled: nextSess.remoteEnabled !== false,
-              transportMode: 'connecting',
-              backendError: '',
-            });
-            showToast('Connected to Internet Mode backend.', { type: 'success' });
+            await connectModalToBackend(normalized);
+            if (state.remoteHostSession) {
+              showToast('Connected to Internet Mode backend.', { type: 'success' });
+            }
           }
         } catch (err) {
           state.remoteModal?.update({
@@ -1049,28 +1186,13 @@ async function openRemotePairingModal() {
           showToast(err.message, { type: 'error' });
         }
       } else if (mode === 'local') {
-        try {
-          localStorage.removeItem('slidepilot-remote-backend');
-          if (state.remoteBackendOrigin !== window.location.origin || !state.remoteHostSession) {
-            await closeRemoteSession({ keepModal: true });
-            state.remoteBackendOrigin = window.location.origin;
-            const nextSess = await ensureHostRemoteSession(window.location.origin);
-            state.remoteModal?.update({
-              pairingCode: nextSess.pairingCode,
-              pairingExpiresAt: nextSess.pairingExpiresAt,
-              remoteEnabled: nextSess.remoteEnabled !== false,
-              transportMode: 'connecting',
-              backendError: '',
-            });
-          }
-        } catch (err) {
-          state.remoteModal?.update({
-            pairingCode: '',
-            pairingExpiresAt: null,
-            remoteEnabled: false,
-            transportMode: 'offline',
-            backendError: err.message,
-          });
+        if (state.remoteBackendOrigin !== window.location.origin || !state.remoteHostSession) {
+          await closeRemoteSession({ keepModal: true, awaitEnd: false });
+          state.remoteBackendOrigin = window.location.origin;
+          await connectModalToBackend(window.location.origin);
+        } else {
+          const localNet = await fetchRemoteNetworkInfo(window.location.origin, headers);
+          state.remoteModal?.update({ networkInfo: localNet });
         }
       }
     },
@@ -1078,24 +1200,48 @@ async function openRemotePairingModal() {
       state.remoteModal = null;
     },
   });
+
+  if (activeSession && activeTransportMode) {
+    state.remoteModal.update({ transportMode: activeTransportMode });
+  }
+  const initialTarget =
+    state.remoteConnectionMode === 'internet'
+      ? state.remoteInternetOrigin
+      : window.location.origin;
+  connectModalToBackend(initialTarget);
 }
 
 function pushRemoteState(slideState, timers) {
   if (!state.remoteHostSession || !state.remoteTransport) return;
-  state.remoteTransport.sendState(buildRemoteHostState(slideState, timers));
+  const current = slideState?.current || 1;
+  const total = slideState?.total || state.extractedDeck?.totalSlides || 1;
+  const slideObj = state.extractedDeck?.slides?.[current - 1];
+  const notes = state.customNotesMap[current] ?? slideObj?.notes ?? slideState?.notes ?? '';
+  const title = slideState?.title || state.activeDeckMeta?.name || 'Presentation';
+  const slideKey = `${current}:${total}:${notes}:${title}`;
+  const includePreviews = slideKey !== lastRemoteSlideKey;
+  if (includePreviews) lastRemoteSlideKey = slideKey;
+  state.remoteTransport.sendState(buildRemoteHostState(slideState, timers, { includePreviews }));
 }
 
-async function closeRemoteSession({ keepModal = false } = {}) {
+async function closeRemoteSession({ keepModal = false, awaitEnd = true } = {}) {
   if (!keepModal) {
     state.remoteModal?.close?.();
     state.remoteModal = null;
   }
-  if (state.remoteTransport) {
-    await state.remoteTransport.endSession().catch(() => {});
-  }
+  const prevTransport = state.remoteTransport;
   state.remoteTransport = null;
   state.remoteHostSession = null;
+  lastRemoteSlideKey = '';
+  latestRemoteDevices = [];
   presenterConsole?.setRemoteStatus(0, 0);
+  if (prevTransport) {
+    if (awaitEnd) {
+      await prevTransport.endSession().catch(() => {});
+    } else {
+      prevTransport.endSession().catch(() => {});
+    }
+  }
 }
 
 // --- Lazy-Loaded View Renderer ---

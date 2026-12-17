@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createApiServer } from '../../server/index.js';
 import { createRemoteSessionService } from '../../server/services/remote-session-service.js';
 import { getLocalNetworkAddresses, isAllowedSlidePilotOrigin } from '../../server/utils/network.js';
@@ -253,4 +254,73 @@ test('Local network discovery, LAN CORS validation, and Internet Mode HTTPS enfo
   const httpsOrigin = normalizeBackendOrigin('https://relay.example.com/path');
   assert.equal(httpsOrigin, 'https://relay.example.com');
   assert.equal(buildWsUrl(httpsOrigin), 'wss://relay.example.com/ws/remote');
+
+  // Hosted Vercel frontends are allowed for cross-origin Internet Mode
+  assert.equal(isAllowedSlidePilotOrigin('https://slidepilotai-git-main-web-walla.vercel.app', { lanIps: net.lanIps }), true);
+});
+
+test('Cloud/HTTPS CORS allows same-host HTTPS, Vercel origins, and fallback /remote UI without dist/', async () => {
+  const remoteService = createRemoteSessionService();
+  const { server, baseUrl } = await startRemoteServer({ remoteService });
+  const parsedBase = new URL(baseUrl);
+
+  function rawGet(path, headers = {}) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: parsedBase.hostname,
+          port: parsedBase.port,
+          path,
+          method: 'GET',
+          headers,
+        },
+        res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          }));
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  try {
+    // Same-host HTTPS origin (reverse proxy like Render) is allowed
+    const sameHttpsCors = await rawGet('/api/health', {
+      Origin: 'https://slidepilot-ai.onrender.com',
+      Host: 'slidepilot-ai.onrender.com',
+    });
+    assert.equal(sameHttpsCors.status, 200);
+    assert.equal(sameHttpsCors.headers['access-control-allow-origin'], 'https://slidepilot-ai.onrender.com');
+
+    // Vercel frontend origin is allowed
+    const vercelCors = await fetch(`${baseUrl}/api/remote/sessions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://slidepilotai-git-main-web-walla.vercel.app',
+      },
+      body: JSON.stringify({ state: { current: 1, total: 3, title: 'Cloud Deck' } }),
+    });
+    assert.equal(vercelCors.status, 201);
+    assert.equal(
+      vercelCors.headers.get('access-control-allow-origin'),
+      'https://slidepilotai-git-main-web-walla.vercel.app'
+    );
+
+    // Public/HTTPS /remote serves standalone HTML instead of redirecting to :5173
+    const remotePage = await rawGet('/remote', {
+      'x-forwarded-proto': 'https',
+      Host: 'slidepilot-ai.onrender.com',
+    });
+    assert.equal(remotePage.status, 200);
+    assert.ok(remotePage.body.includes('SlidePilot AI Remote'));
+  } finally {
+    server.close();
+  }
 });

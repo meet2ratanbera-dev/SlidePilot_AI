@@ -15,9 +15,12 @@ export function applyCorsAndCheckOrigin(req, res, allowedOrigins = [], lanIps = 
   const origin = req.headers?.origin;
   if (!origin) return { ok: true };
 
-  const hostOrigin = req.headers?.host ? `http://${req.headers.host}` : '';
+  const host = req.headers?.host || '';
+  const isSameHostOrigin = Boolean(
+    host && (origin === `http://${host}` || origin === `https://${host}`)
+  );
   const isAllowed =
-    (hostOrigin && origin === hostOrigin) ||
+    isSameHostOrigin ||
     isAllowedSlidePilotOrigin(origin, { allowedOrigins, lanIps });
 
   if (!isAllowed) {

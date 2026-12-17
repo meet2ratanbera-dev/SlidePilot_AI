@@ -1,5 +1,5 @@
 import { escapeHtml, formatDuration } from './utils/helpers.js';
-import { createSmartphoneTransport, normalizeBackendOrigin } from './services/remote-transport.js';
+import { createSmartphoneTransport, fetchWithTimeout, normalizeBackendOrigin } from './services/remote-transport.js';
 import logoUrl from '../slidepilotai-logo.svg';
 
 const root = document.querySelector('#remoteApp');
@@ -138,7 +138,7 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
   }
 
   try {
-    backendOrigin = normalizeBackendOrigin(customBackendUrl, window.location.origin);
+    backendOrigin = normalizeBackendOrigin(customBackendUrl, backendOrigin || window.location.origin);
   } catch (err) {
     statusMessage = err.message;
     render();
@@ -149,14 +149,19 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
   render();
 
   try {
-    const res = await fetch(`${backendOrigin}/api/remote/pair`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        pairingCode: cleanCode,
-        deviceName: customDeviceName || detectDeviceLabel(),
-      }),
-    });
+    const isRemoteHttps = backendOrigin !== window.location.origin && backendOrigin.startsWith('https://');
+    const res = await fetchWithTimeout(
+      `${backendOrigin}/api/remote/pair`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: cleanCode,
+          deviceName: customDeviceName || detectDeviceLabel(),
+        }),
+      },
+      isRemoteHttps ? 25_000 : 12_000
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Pairing failed.');
 
@@ -172,13 +177,16 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
       remoteToken: data.remoteToken,
       onApproved: approvedState => {
         if (!session) return;
+        const wasApproved = session.status === 'approved';
         session.status = 'approved';
         if (approvedState) session.state = approvedState;
         connectionStatus = 'connected';
         statusMessage = '';
-        acquireWakeLock();
-        haptic(25);
-        render();
+        if (!wasApproved) {
+          acquireWakeLock();
+          haptic(25);
+          render();
+        }
       },
       onRejected: reason => {
         transport = null;
@@ -198,10 +206,26 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
       },
       onStateUpdate: nextState => {
         if (!session) return;
-        session.state = { ...session.state, ...nextState };
+        const prev = session.state || {};
+        const structuralChanged =
+          prev.current !== nextState.current ||
+          prev.total !== nextState.total ||
+          prev.title !== nextState.title ||
+          prev.notes !== nextState.notes ||
+          Boolean(prev.paused) !== Boolean(nextState.paused) ||
+          prev.screenMode !== nextState.screenMode ||
+          nextState.currentPreview !== undefined ||
+          nextState.nextPreview !== undefined;
+        session.state = { ...prev, ...nextState };
         if (session.status === 'approved') {
+          const statusChanged = connectionStatus !== 'connected';
           connectionStatus = 'connected';
-          render();
+          const timerEl = root.querySelector('#remElapsedTimer');
+          if (!structuralChanged && !statusChanged && timerEl) {
+            timerEl.textContent = `⏱ ${formatDuration(session.state.totalElapsedSec || 0)}`;
+          } else {
+            render();
+          }
         }
       },
       onStatusChange: ({ transportState, detail }) => {
@@ -224,7 +248,10 @@ async function pairWithCode(rawCode, customDeviceName = '', customBackendUrl = '
     render();
   } catch (err) {
     connectionStatus = 'error';
-    statusMessage = err.message || 'Could not reach laptop server. Check Wi-Fi and firewall.';
+    statusMessage =
+      err?.name === 'AbortError'
+        ? 'Connection timed out. Check Wi-Fi, Windows Firewall, or backend URL.'
+        : err.message || 'Could not reach laptop server. Check Wi-Fi and firewall.';
     render();
   }
 }
@@ -353,7 +380,7 @@ function renderControllerScreen() {
       <div style="min-width:0;">
         <div style="display:flex;align-items:center;gap:6px;">
           <span class="badge ${badgeClass}">${badgeText}</span>
-          <span style="font-family:var(--font-mono);font-size:12px;font-weight:700;">⏱ ${formatDuration(st.totalElapsedSec || 0)}</span>
+          <span id="remElapsedTimer" style="font-family:var(--font-mono);font-size:12px;font-weight:700;">⏱ ${formatDuration(st.totalElapsedSec || 0)}</span>
         </div>
         <div style="font-weight:700;font-size:14px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(st.title || 'Presentation')}</div>
       </div>
